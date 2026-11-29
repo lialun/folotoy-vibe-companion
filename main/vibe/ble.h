@@ -10,10 +10,14 @@ esp_err_t vibe_ble_init(void);
 /* Quiesce sends, join the host, then release stack/controller memory. Uses the
  * network worker's otherwise-unused task notification for its host join. */
 esp_err_t vibe_ble_pause(void);
-/* Audio worker intent only; GAP procedures remain serialized on the host. */
-void vibe_ble_streaming(bool active);
+/* Network worker intent; only the input owner uses streaming parameters.
+ * Notification-only connections retain conservative idle parameters. All GAP
+ * procedures remain serialized on the host. UINT16_MAX means no BLE owner. */
+void vibe_ble_streaming(bool active,uint16_t handle);
 /* Worker-only; bounded lock/pool wait shares one 30 ms voice / 50 ms control budget. */
 int vibe_ble_send_to(uint16_t handle,unsigned char type,const void *bytes,size_t length);
+/* Best-effort sideband reply; no lock/credit wait and no voice cursor. */
+int vibe_ble_try_control(uint16_t handle,const void *bytes,size_t length);
 /* Network-worker voice: never wait for TX lock or mbuf availability.
  * Zero: complete local submission; positive: resumable prefix advanced; negative: no
  * bytes submitted in this attempt. Only the sender owns the byte cursor;

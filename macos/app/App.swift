@@ -6,6 +6,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     var model:AppModel?,window:NSWindow?,item:NSStatusItem?
     private var permissionReloaded=false,permissionProbeRunning=false,awaitingPermissionReturn=false
     private var sleepResume=SleepResumePolicy()
+    private let switchHotKey=ComputerSwitchHotKey()
+    private let switchToast=ComputerSwitchToast()
+    private var switchShortcutRecording=false
+    private var statusMenu:NSMenu?
     private let powerLog=Logger(subsystem:"io.github.vibecompanion.mac",category:"power")
     func applicationDidFinishLaunching(_ notification:Notification) {
         guard !CommandLine.arguments.contains("--self-test") else { return }
@@ -35,11 +39,52 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         let w=NSWindow(contentRect:NSRect(x:0,y:0,width:900,height:700),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
         w.title="Vibe 伴侣";w.delegate=self;w.minSize=NSSize(width:820,height:640);w.titlebarAppearsTransparent=true;w.backgroundColor=NSColor(srgbRed:0.065,green:0.10,blue:0.11,alpha:1);w.contentView=NSHostingView(rootView:CompanionView(model:m));w.center();w.isReleasedWhenClosed=false;window=w
         if resumed?.visible != false { show() }
-        let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength);status.button?.image=CompanionBrand.image();status.button?.toolTip="Vibe 伴侣"
-        let menu=NSMenu();menu.addItem(withTitle:"打开 Vibe 伴侣",action:#selector(show),keyEquivalent:"").target=self
-        menu.addItem(.separator());menu.addItem(withTitle:"退出",action:#selector(quit),keyEquivalent:"q").target=self;status.menu=menu;item=status
+        let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+        status.button?.image=CompanionBrand.image();status.button?.target=self;status.button?.action=#selector(statusClicked)
+        status.button?.sendAction(on:[.leftMouseUp,.rightMouseUp]);item=status
+        let menu=NSMenu();menu.autoenablesItems=false
+        menu.addItem(withTitle:"切到本机",action:#selector(switchToThisComputer),keyEquivalent:"").target=self
+        menu.addItem(withTitle:"打开 Vibe 伴侣",action:#selector(show),keyEquivalent:"").target=self
+        menu.addItem(.separator());menu.addItem(withTitle:"退出",action:#selector(quit),keyEquivalent:"q").target=self;statusMenu=menu
+        m.onStateChanged={ [weak self] _ in self?.refreshStatusItem() }
+        m.onSwitchResult={ [weak self] message in
+            guard let self,!self.sleepResume.waitingForWake else{return};self.switchToast.show(message)
+        }
+        m.configureSwitchShortcut={ [weak self,weak m] binding in
+            guard let self,let m else{return false}
+            let status=self.switchHotKey.register(binding)
+            m.switchShortcutError=status==noErr ? "":"快捷键无法注册，请更换组合；也可通过菜单栏切换。"
+            return status==noErr
+        }
+        m.onShortcutRecording={ [weak self] recording in
+            guard let self else{return};self.switchShortcutRecording=recording
+            if recording {self.switchHotKey.unregister()} else {self.registerSwitchShortcut()}
+        }
+        switchHotKey.action={ [weak self] in guard let self,!self.switchShortcutRecording else{return};self.switchToThisComputer() }
+        registerSwitchShortcut();refreshStatusItem()
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(willSleep),name:NSWorkspace.willSleepNotification,object:nil)
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(didWake),name:NSWorkspace.didWakeNotification,object:nil)
+    }
+    private func registerSwitchShortcut() {
+        guard !switchShortcutRecording,let m=model,!m.preview,let binding=ComputerSwitchBinding.parse(m.switchShortcut) else{return}
+        guard !binding.conflicts(with:m.shortcut) else {
+            switchHotKey.unregister();m.switchShortcutError="与语音输入快捷键相同，请更换切换电脑的组合。";return
+        }
+        let status=switchHotKey.register(binding)
+        m.switchShortcutError=status==noErr ? "":"快捷键无法注册，请更换组合；也可通过菜单栏切换。"
+    }
+    private func refreshStatusItem() {
+        guard let state=model?.state else{return}
+        item?.button?.title = !state.connectionNotice.isEmpty ? state.connectionNotice : state.connected ? "" : state.phase == .switching ? "切换中" : state.canSwitch ? "切到本机" : "等待设备"
+        item?.button?.toolTip="Vibe 伴侣 · "+state.message+(state.canSwitch ? "\n左键切到本机，右键打开菜单":"\n点击打开菜单")
+        statusMenu?.items.first?.isEnabled=state.canSwitch
+    }
+    @objc private func switchToThisComputer() {resumeForUserInteraction();model?.switchToThisComputer()}
+    @objc private func statusClicked() {
+        guard let item,let menu=statusMenu else{return}
+        if NSApp.currentEvent?.type == .rightMouseUp || model?.state.connected==true || model?.state.canSwitch != true {
+            item.menu=menu;item.button?.performClick(nil);item.menu=nil
+        } else {switchToThisComputer()}
     }
     func applicationDidBecomeActive(_ notification:Notification) { refreshPermission() }
     func applicationDidResignActive(_ notification:Notification) { permissionReloaded=false }
@@ -97,6 +142,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     @objc func show() { resumeForUserInteraction();NSApp.unhide(nil);window?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true);refreshPermission() }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func willSleep() {
+        switchToast.hide()
         powerLog.notice("System sleep: suspending device links and quota polling")
         sleepResume.willSleep();model?.agents.quota.suspend();model?.engine.suspendForSleep()
     }
@@ -115,7 +161,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         guard let model=model,!model.preview else { return }
         model.agents.quota.resume();model.engine.resumeAfterSleep();refreshPermission()
     }
-    func applicationWillTerminate(_ notification:Notification) { model?.engine.stop() }
+    func applicationWillTerminate(_ notification:Notification) {switchToast.hide();switchHotKey.unregister();model?.engine.stop()}
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { false }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows:Bool)->Bool { show();return true }
 }

@@ -1,0 +1,33 @@
+/* A trusted sender may notify without acquiring the input session. Replies use
+ * the exact ingress path; neither endpoint/lease nor readiness is changed. */
+static bool notification_receive(cJSON *o,const struct sockaddr_in *from,bool ble,uint64_t now) {
+    const char *type=link_string(o,"type");
+    if(!type || (strcmp(type,"agent.notify") && strcmp(type,"notification.probe")))return false;
+    const char *client=link_string(o,"client"),*token=link_string(o,"token"),*id=link_string(o,"id");
+    if(!vibe_connect_identity(client) || !vibe_connect_identity(id))return true;
+    const char *state="untrusted";bool allowed=false;
+    xSemaphoreTake(v_mutex,portMAX_DELAY);
+    int index=vibe_trusted_index(&v_computers,client);
+    bool trusted=index>=0 && vibe_trusted_matches(&v_computers,client,token);
+    /* No new popup, sound, outbound ATT wait or queue storage while capture
+     * owns its retained tail. Desktop retains the original event and retries
+     * later, with its original expiry and ID. */
+    bool busy=v_model.recording || voice_streaming || v_status.provisioning || v_status.switching;
+    if(busy){xSemaphoreGive(v_mutex);return true;}
+    if(trusted) {
+        const vibe_trusted_computer_t *computer=&v_computers.entries[index];
+        state=computer->alerts_disabled?"disabled":"ready";
+        if(!strcmp(type,"agent.notify") && !computer->alerts_disabled) {
+            allowed=vibe_agent_notification(&v_status.agent_alert,o,computer,now,(double)time(NULL));
+            state=allowed?"accepted":"invalid";
+        } else allowed=!computer->alerts_disabled;
+    }
+    xSemaphoreGive(v_mutex);
+    char json[160];int n=snprintf(json,sizeof(json),"{\"event\":\"%s\",\"id\":\"%s\",\"ok\":%s,\"state\":\"%s\"}",
+        !strcmp(type,"agent.notify")?"agent.reply":"notification.reply",id,allowed?"true":"false",state);
+    if(n>0 && (size_t)n<sizeof(json)) {
+        if(ble)(void)vibe_ble_try_control(ntohs(from->sin_port)-1,json,n);
+        else {unsigned char packet[161];packet[0]=2;memcpy(packet+1,json,n);(void)sendto(udp,packet,n+1,MSG_DONTWAIT,(const struct sockaddr *)from,sizeof(*from));}
+    }
+    return true;
+}

@@ -269,8 +269,45 @@ reservation. The adapter owns callbacks; the queue and repair policy stay pure.
 The network worker combines live voice (including its tail) and radio intent. One
 coalesced host-queue event passes that intent to the existing parameter
 coordinator; capture never runs a GAP procedure. Streaming requests a 15 ms
-connection interval. When combined streaming intent ends, or during reconnect backoff, it requests the original 15–30 ms
-idle range after a one-second grace, covering quick voice/radio transitions. No new task or permanent profile poll is added.
+connection interval with zero peripheral latency. Idle requests 15–30 ms with
+zero peripheral latency, both after initial encryption settle and one second after
+combined streaming intent ends. Quick voice/radio transitions cancel the idle
+grace. No new task or permanent profile poll is added. These requested bounds
+follow Apple's interval, latency and supervision constraints; the central still
+makes the final selection.
+
+The 60–90 ms idle interval with peripheral latency 2 was withdrawn after
+BLE-only cold/radio recovery regressions on 2026-11-29 delivered every block
+but caused PCM playback gaps. Successful frame delivery is insufficient for
+continuous speech. The conservative idle profile avoids depending on a slow
+connection-parameter upgrade for first-packet throughput.
+
+During the receiver-ready handshake, capture drains the microphone into the
+existing retained audio ring. The network worker holds media until that
+receiver acknowledges readiness, so a cold BLE negotiation does not stall
+microphone reads. A short gesture can end before readiness without losing its
+buffered audio. Readiness has a bounded deadline and cannot overwrite retained
+startup blocks; owner changes and cancellation still terminate the request.
+This uses the existing media arena without another PCM buffer.
+
+The conservative profile passed 19 on-device cases on the same day: 12 BLE-only
+cases including repeated cold/radio recovery, and seven dual-link media cases.
+All 2,234 captured blocks arrived and played without internal PCM gaps or Enter
+events; 96 rendered UI states and the entire run had no allocation failures.
+The fixture uses actual transports and the production desktop engine, zeroes
+microphone samples before encoding, and mocks keyboard output. This does not
+certify acoustic recognition, electrical current or overnight endurance.
+
+Idle Wi-Fi retains `WIFI_PS_MIN_MODEM`, the SDK's default minimum active
+dwell, and the AP's DTIM/broadcast schedule. Voice, its repair tail and radio
+intent use `WIFI_PS_NONE`. A sequential USB-connected comparison on the same
+device, network and desktop on 2026-11-29 reduced minimum active dwell from
+50 ms to 20 ms: Wi-Fi APB frequency-lock occupancy was 49.86% and 49.87%,
+respectively. The candidate was reverted because this metric showed no gain.
+Both windows included about 20 seconds of normal notification screen activity.
+USB blocks shallow sleep, and frequency locks are not RF airtime or electrical
+current; this result does not establish equal energy consumption. Actual gains
+require unplugged or instrumented current measurements.
 
 The pure parameter policy preserves initial negotiation settle time, serializes
 accepted procedures, applies the newest intent after an older completion, and

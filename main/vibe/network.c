@@ -3,6 +3,7 @@
 #include "peer.h"
 #include "ble.h"
 #include "ble_ingress.h"
+#include "power.h"
 #include "voice_uplink.h"
 #include "voice_power.h"
 #include "wifi_power.h"
@@ -32,6 +33,8 @@
 #include <stdio.h>
 
 static const char *TAG="vibe_net";
+static void connection_changed(void);
+static void hello_to(const struct sockaddr_in *target,bool via_ble,bool authorized,bool auth_checked,bool trusted);
 static int udp=-1;
 /* Immutable after network initialization; only short loopback notifications use
  * this socket. Never write the worker's business socket from another task. */
@@ -53,7 +56,8 @@ static SemaphoreHandle_t peer_mutex;
 static QueueHandle_t tx_queue,net_commands,ble_rx_queue;
 static httpd_handle_t web;
 static bool ap_started,wifi_started,testing_credentials;
-static bool voice_streaming; /* Network worker only, including the repair tail. */
+static atomic_bool voice_streaming; /* Network worker only, including the repair tail. */
+bool vibe_network_voice_active(void) {return atomic_load(&voice_streaming);}
 static atomic_bool radio_streaming; /* Audio worker intent; no UI mutex on TX. */
 static vibe_wifi_power_t wifi_power;
 static uint64_t credentials_at,setup_saved_at;
@@ -265,14 +269,19 @@ static void send_json_both(const char *json,uint32_t expected_owner) {
 }
 
 void vibe_network_radio_activity(bool active) {
-    if (atomic_exchange_explicit(&radio_streaming,active,memory_order_relaxed)!=active)
+    if (atomic_exchange_explicit(&radio_streaming,active,memory_order_relaxed)!=active) {
+        vibe_power_radio(active);
         vibe_network_wake();
+    }
 }
 static void apply_wifi_power(void) {
     bool radio=atomic_load_explicit(&radio_streaming,memory_order_relaxed);
     /* One owner combines radio and the complete voice tail. An audio worker
      * finishing capture must not downgrade BLE while repairs are still live. */
-    vibe_ble_streaming(voice_streaming || radio);
+    xSemaphoreTake(peer_mutex,portMAX_DELAY);
+    uint16_t handle=ble_owner?(uint16_t)(ntohs(ble_peer.sin_port)-1):UINT16_MAX;
+    xSemaphoreGive(peer_mutex);
+    vibe_ble_streaming(voice_streaming || radio,handle);
     vibe_wifi_power_action_t action=vibe_wifi_power_next(&wifi_power,wifi_started,ap_started,voice_streaming,radio);
     if (action==V_WIFI_POWER_UNCHANGED) return;
     esp_err_t result=esp_wifi_set_ps(action==V_WIFI_POWER_AWAKE?WIFI_PS_NONE:WIFI_PS_MIN_MODEM);
@@ -564,6 +573,7 @@ static esp_err_t setup_pause_ble(void) {
 #include "setup_lifecycle.inc"
 typedef struct {
     bool paired,wifi,busy;
+    uint32_t owner;
     uint32_t revision;
     unsigned heartbeat;
     uint64_t seen;
@@ -573,6 +583,7 @@ static link_snapshot_t link_snapshot(void) {
     link_snapshot_t s;
     xSemaphoreTake(v_mutex,portMAX_DELAY);
     s.paired=v_computers.count>0 || v_legacy_computer;s.wifi=v_status.wifi;s.revision=v_status.settings_revision;
+    xSemaphoreTake(peer_mutex,portMAX_DELAY);s.owner=owner_generation;xSemaphoreGive(peer_mutex);
     s.heartbeat=v_status.heartbeat_ms;s.seen=v_status.peer_seen_ms;
     s.busy=s.seen && vibe_now()-s.seen<vibe_peer_timeout(s.heartbeat);
     strlcpy(s.device,v_status.device_id,sizeof(s.device));strlcpy(s.ip,v_status.ip,sizeof(s.ip));
@@ -580,11 +591,18 @@ static link_snapshot_t link_snapshot(void) {
 }
 int vibe_discovery_json(char *buffer,size_t capacity,bool authorized,bool auth_checked,bool trusted) {
     link_snapshot_t s=link_snapshot();
-    int n=snprintf(buffer,capacity,"{\"event\":\"device.hello\",\"proto\":2,\"device\":\"%s\",\"paired\":%s,\"authorized\":%s,\"trusted\":%s,\"authChecked\":%s,\"busy\":%s,\"boot\":%lu,\"uptimeMs\":%llu,\"settingsRevision\":%lu,\"clientPort\":true,\"statusBeacon\":true,\"agentNotify\":1,\"agentQuota\":1,\"idleHeartbeat\":30,\"powerDiagnostics\":1,\"selection\":true,\"connectionApproval\":1,\"dualLink\":true,\"voiceV2\":1,\"inputCommands\":1,\"radioPCM\":1,\"radioFormats\":2,\"weatherCache\":1,\"wifi\":%s,\"ip\":\"%s\",\"ble\":true}",s.device,s.paired?"true":"false",authorized?"true":"false",trusted?"true":"false",auth_checked?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,(unsigned long long)vibe_now(),(unsigned long)s.revision,s.wifi?"true":"false",s.wifi?s.ip:"");
+    /* Public BLE characteristic values must fit ATT's 512-byte value limit.
+     * Capabilities and handover generations travel in addressed replies. */
+    if (!auth_checked) {
+        int n=snprintf(buffer,capacity,"{\"event\":\"device.hello\",\"proto\":2,\"device\":\"%s\",\"paired\":%s,\"authorized\":false,\"trusted\":false,\"authChecked\":false,\"busy\":%s,\"boot\":%lu,\"selection\":true,\"connectionApproval\":1,\"agentMulti\":1,\"computers\":1,\"wifi\":%s,\"ip\":\"%s\",\"ble\":true}",
+            s.device,s.paired?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,s.wifi?"true":"false",s.wifi?s.ip:"");
+        return n>0 && (size_t)n<capacity?n:0;
+    }
+    int n=snprintf(buffer,capacity,"{\"event\":\"device.hello\",\"proto\":2,\"device\":\"%s\",\"paired\":%s,\"authorized\":%s,\"trusted\":%s,\"authChecked\":%s,\"busy\":%s,\"boot\":%lu,\"uptimeMs\":%llu,\"settingsRevision\":%lu,\"clientPort\":true,\"statusBeacon\":true,\"agentNotify\":1,\"agentMulti\":1,\"computers\":1,\"agentQuota\":1,\"idleHeartbeat\":30,\"powerDiagnostics\":1,\"selection\":true,\"connectionApproval\":1,\"computerSwitch\":1,\"owner\":%lu,\"dualLink\":true,\"voiceV2\":1,\"inputCommands\":1,\"radioPCM\":1,\"radioFormats\":2,\"weatherCache\":1,\"wifi\":%s,\"ip\":\"%s\",\"ble\":true}",s.device,s.paired?"true":"false",authorized?"true":"false",trusted?"true":"false",auth_checked?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,(unsigned long long)vibe_now(),(unsigned long)s.revision,(unsigned long)s.owner,s.wifi?"true":"false",s.wifi?s.ip:"");
     return n>0 && (size_t)n<capacity ? n : 0;
 }
 static void hello_to(const struct sockaddr_in *target,bool via_ble,bool authorized,bool auth_checked,bool trusted) {
-    char line[512];int n=vibe_discovery_json(line+1,sizeof(line)-1,authorized,auth_checked,trusted);line[0]=2;
+    char line[VIBE_DISCOVERY_MAX];int n=vibe_discovery_json(line+1,sizeof(line)-1,authorized,auth_checked,trusted);line[0]=2;
     if (!n) return;
     if (via_ble) (void)vibe_ble_send_to(ntohs(target->sin_port)-1,2,line+1,n);
     else if (target && target->sin_port) sendto(udp,line,n+1,MSG_DONTWAIT,(const struct sockaddr *)target,sizeof(*target));
@@ -722,11 +740,11 @@ static void network_task(void *arg) {
                 strlcpy(v_status.notice,"连接已中断，请重试",sizeof(v_status.notice)); xSemaphoreGive(v_mutex);
             } else if (vibe_portal_close_due(s.wifi,setup_saved_at,now)) finish_ap(true);
         }
-        char metadata[512];int metadata_size=vibe_discovery_json(metadata,sizeof(metadata),false,false,false);
+        char metadata[VIBE_DISCOVERY_MAX];int metadata_size=vibe_discovery_json(metadata,sizeof(metadata),false,false,false);
         if (metadata_size>0) vibe_ble_publish_metadata(metadata,metadata_size);
         static unsigned char packet[VIBE_JSON_MAX+2]; struct sockaddr_in from; socklen_t len=sizeof(from);
         vibe_model_t power;vibe_snapshot(&power,NULL,NULL);
-        unsigned wait_ms=(s.audio_busy && power.radio_active && power.radio_requested)?20:ap_started?100:power.recording?20:power.screen_on?200:
+        unsigned wait_ms=s.switching?20:(s.audio_busy && power.radio_active && power.radio_requested)?20:ap_started?100:power.recording?20:power.screen_on?200:
             (!s.wifi || testing_credentials || auto_connection.pending)?1000:30000;
         /* BLE host callbacks only enqueue; a bounded poll avoids calling into
          * lwIP from inside NimBLE or waiting 30 seconds for the first packet. */
@@ -757,6 +775,7 @@ static void network_task(void *arg) {
             service_voice();
         }
 
+        switch_tick(vibe_now());
         bool control_drained=send_outbound();
         service_voice();
         /* Preserve the queued disconnect/unpair reply across bounded turns. */

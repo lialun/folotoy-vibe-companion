@@ -57,6 +57,9 @@ struct PowerDiagnosticsView:View {
                 detail("平均单次浅睡",PowerDiagnostics.milliseconds(s.averageMS))
                 detail("最长单次浅睡",PowerDiagnostics.milliseconds(s.longestMS))
                 detail("电池读数",s.batteryText)
+                detail("语音音频时长",PowerDiagnostics.duration(s.voiceMS))
+                detail("语音次数",s.voiceSessions.map{"\($0) 次"} ?? "—")
+                detail("收音机运行",PowerDiagnostics.duration(s.radioMS))
                 detail("闲置按键唤醒",s.keyWake.map{$0 ? "已启用" : "扫描中或已回退"} ?? "未知")
             }
             Divider().overlay(Palette.line)

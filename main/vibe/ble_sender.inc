@@ -4,13 +4,13 @@ static vibe_ble_voice_pressure_t voice_pressure;
 static vibe_ble_voice_cursor_t voice_cursor;
 static uint16_t voice_probe_handle=UINT16_MAX;
 static struct { unsigned bytes,header,leading; } att_layout;
-static int send_to(uint16_t conn,unsigned char type,const void *bytes,size_t length,bool background,
+static int send_to(uint16_t conn,unsigned char type,const void *bytes,size_t length,bool background,bool no_wait,
                    uint64_t session,uint32_t sequence) {
     const bool audio=type==1 || type==6;uint64_t began=vibe_now();
     /* Only workers call this sender. Share the existing whole-packet budget
      * with lock acquisition; an overlapping control packet must not cause an
      * otherwise healthy BLE-only voice frame to be discarded immediately. */
-    if (!tx_mutex || xSemaphoreTake(tx_mutex,pdMS_TO_TICKS(background?0:vibe_ble_tx_lock_ms(audio)))!=pdTRUE) return -1;
+    if (!tx_mutex || xSemaphoreTake(tx_mutex,pdMS_TO_TICKS(no_wait?0:vibe_ble_tx_lock_ms(audio)))!=pdTRUE) return -1;
     if (!ble_enabled || !ready) {xSemaphoreGive(tx_mutex);return -1;}
     xSemaphoreTake(links_mutex,portMAX_DELAY);ble_link_t *link=find_link(conn);
     bool subscribed=link && link->subscribed;
@@ -87,9 +87,9 @@ static int send_to(uint16_t conn,unsigned char type,const void *bytes,size_t len
                     if (!result || (result!=BLE_HS_ENOMEM && result!=BLE_HS_EAGAIN)) break;
                 } else os_mbuf_free_chain(buffer);
             } else min_pool=0;
-            if (background || !vibe_ble_tx_wait(began,vibe_now(),audio)) break;
+            if (no_wait || !vibe_ble_tx_wait(began,vibe_now(),audio)) break;
             vTaskDelay(pdMS_TO_TICKS(2)?pdMS_TO_TICKS(2):1);
-        } while (!background && vibe_ble_tx_wait(began,vibe_now(),audio));
+        } while (!no_wait && vibe_ble_tx_wait(began,vibe_now(),audio));
         if (result) {
             /* No console I/O while streaming or holding the send mutex. USB
              * host drainage is unrelated to radio capacity. Report at voice end. */
@@ -112,12 +112,17 @@ static int send_to(uint16_t conn,unsigned char type,const void *bytes,size_t len
 }
 
 int vibe_ble_send_to(uint16_t conn,unsigned char type,const void *bytes,size_t length) {
-    return send_to(conn,type,bytes,length,false,0,0);
+    return send_to(conn,type,bytes,length,false,false,0,0);
+}
+int vibe_ble_try_control(uint16_t conn,const void *bytes,size_t length) {
+    /* Best-effort notification acknowledgement. Never borrows the resumable
+     * voice cursor, waits for credits, or holds up voice feedback ingress. */
+    return send_to(conn,2,bytes,length,false,true,0,0);
 }
 int vibe_ble_voice_submit(uint16_t conn,unsigned char type,const void *bytes,size_t length,
                            uint64_t session,uint32_t sequence) {
     if ((type!=1 && type!=6) || !session) return -1;
-    return send_to(conn,type,bytes,length,true,session,sequence);
+    return send_to(conn,type,bytes,length,true,true,session,sequence);
 }
 void vibe_ble_voice_report(void) {
     if (!tx_mutex) return;

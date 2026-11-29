@@ -144,7 +144,7 @@ run_static_checks() {
         -Itests/vibe/stubs -Imain/vibe tests/vibe/test_messages.c -o "${test_dir}/test_vibe_messages"
     "${test_dir}/test_vibe_messages"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
-        -Itests/vibe/stubs -Itests/audio_stubs -Icomponents/bsp/include -Imain/vibe \
+        -Itests/vibe/stubs -Itests/audio_stubs -Icomponents/bsp/include -Imain/vibe -Itests/vibe/vendor/cjson \
         tests/vibe/test_audio_lifecycle.c main/vibe/adpcm.c -o "${test_dir}/test_vibe_audio"
     "${test_dir}/test_vibe_audio"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe \
@@ -170,6 +170,7 @@ run_static_checks() {
         tests/vibe/test_ble_frame.c -o "${test_dir}/test_vibe_ble_frame"
     "${test_dir}/test_vibe_ble_frame"
     python3 tests/vibe/test_ble_sender.py
+    python3 tests/vibe/test_ble_observer.py
     python3 tests/vibe/test_network_outbound.py
     python3 tests/vibe/test_ble_hci_probe.py
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe \
@@ -184,8 +185,11 @@ run_static_checks() {
         tests/vibe/test_quota.c main/vibe/quota.c main/vibe/model.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_vibe_quota"
     "${test_dir}/test_vibe_quota"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe -Itests/vibe/vendor/cjson \
-        tests/vibe/test_connection.c main/vibe/voice_tx.c main/vibe/trusted_computers.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_vibe_connection"
+        tests/vibe/test_connection.c main/vibe/voice_tx.c main/vibe/trusted_computers.c main/vibe/agent_alert.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_vibe_connection"
     "${test_dir}/test_vibe_connection"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe -Itests/vibe/vendor/cjson \
+        tests/vibe/test_computer_management.c main/vibe/trusted_computers.c main/vibe/agent_alert.c "${test_dir}/vibe_json.o" -o "${test_dir}/test_vibe_computer_management"
+    "${test_dir}/test_vibe_computer_management"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe \
         tests/vibe/test_trusted_computers.c main/vibe/trusted_computers.c -o "${test_dir}/test_vibe_trusted"
     "${test_dir}/test_vibe_trusted"

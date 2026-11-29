@@ -14,7 +14,7 @@ enum PowerDiagnosticsTests {
         check(audio?.locks.count==2 && audio?.heldText=="52.7 秒 ×2" && audio?.activeCount==0,"paired audio locks group without adding overlapping hold durations")
         check(report.contains("52671") && report.contains("52660") && report.contains("1970-01-01") && report.contains("battery_mv=4000"),"copied report preserves exact lock data and snapshot timestamp")
         check(report.contains("sleep_ms=55000") && report.contains("elapsed_ms=70000") && report.contains("used=204800 free=40960 largest=24576 min_free=8192"),"model-facing report retains raw milliseconds and bytes without display rounding")
-        check(!report.contains("口径") && !report.contains("heap不含") && report.split(separator:"\n").count==10,"source-aware report contains measurement data without explanatory paragraphs")
+        check(!report.contains("口径") && !report.contains("heap不含") && report.split(separator:"\n").count==11,"source-aware report contains measurement data without explanatory paragraphs")
         check(report.contains("usb_host=true key_wake=true") && report.contains("locks_truncated=false") && s.lockReportStatus=="完整","reported USB and lock-completeness data remain visible and copyable")
         check(s.heap?.free==40960 && s.heap?.largest==24576 && s.heap?.minimum==8192 && PowerDiagnostics.bytes(s.heap?.used)=="200.0 KiB","heap total, contiguous allocation limit and historical low are distinct")
         check(abs((s.heap?.usedRatio ?? 0)-5.0/6)<0.00001,"heap usage uses allocated plus available bytes, not nominal chip RAM")

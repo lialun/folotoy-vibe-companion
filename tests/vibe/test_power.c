@@ -65,5 +65,21 @@ int main(void) {
     assert(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"locks_truncated")));
     free(wire);cJSON_Delete(o);
     assert(heap_reads==4);
+    /* Usage comes from the device, so switching computers cannot double it.
+     * A reset clips an in-flight recording and retains an active radio window. */
+    clock_us+=2000000;
+    vibe_power_voice((uint64_t)clock_us/1000-1000,800);
+    vibe_power_radio(true);clock_us+=3000000;
+    o=vibe_power_reply("usage",false);
+    assert(number(o,"voice_ms")==800 && number(o,"voice_sessions")==1);
+    assert(number(o,"last_voice_ms")==clock_us/1000-3000);
+    assert(number(o,"radio_ms")==3000 && number(o,"uptime_ms")==clock_us/1000);cJSON_Delete(o);
+    o=vibe_power_reply("reset-usage",true);
+    assert(number(o,"voice_ms")==0 && number(o,"radio_ms")==0);cJSON_Delete(o);
+    clock_us+=1000000;vibe_power_radio(false);
+    vibe_power_voice((uint64_t)clock_us/1000-5000,4000);
+    o=vibe_power_reply("clipped",false);
+    assert(number(o,"voice_ms")==1000 && number(o,"radio_ms")==1000);
+    assert(number(o,"voice_sessions")==1);cJSON_Delete(o);
     puts("Actual power diagnostics: sleep/reset accounting, on-demand heap snapshot and bounded lock dump PASS");
 }

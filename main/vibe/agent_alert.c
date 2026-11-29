@@ -18,7 +18,13 @@ bool vibe_agent_push(vibe_agent_alert_t *s,uint64_t id,unsigned agent,unsigned k
     return vibe_agent_push_named(s,id,agent,kind,NULL,now,ttl);
 }
 bool vibe_agent_push_named(vibe_agent_alert_t *s,uint64_t id,unsigned agent,unsigned kind,const char *name,uint64_t now,unsigned ttl) {
-    if (!s || !id || agent>7 || kind>=4 || !ttl || ttl>10000) return false;
+    if(ttl>10000)return false;
+    return vibe_agent_push_from(s,id,agent,kind,name,0,NULL,now,ttl);
+}
+bool vibe_agent_push_from(vibe_agent_alert_t *s,uint64_t id,unsigned agent,unsigned kind,const char *name,uint64_t computer,const char *computer_name,uint64_t now,unsigned ttl) {
+    if (!s || !id || agent>7 || kind>=4 || !ttl || ttl>120000) return false;
+    if(computer && (!computer_name || !*computer_name || strlen(computer_name)>24))return false;
+    if(computer_name)for(const unsigned char *p=(const unsigned char *)computer_name;*p;p++)if(*p<32 || *p>126)return false;
     if(agent==7) {
         if(!name || !name[0] || strlen(name)>32)return false;
         for(const unsigned char *p=(const unsigned char *)name;*p;p++)if(*p<32 || *p>126)return false;
@@ -33,6 +39,8 @@ bool vibe_agent_push_named(vibe_agent_alert_t *s,uint64_t id,unsigned agent,unsi
     s->seen[s->seen_next++%16]=id;
     s->items[s->count]=(vibe_agent_item_t){.id=id,.expires=now+ttl,.agent=agent,.kind=kind};
     if(agent==7)memcpy(s->items[s->count].name,name,strlen(name)+1);
+    s->items[s->count].computer=computer;
+    if(computer && computer_name)strcpy(s->items[s->count].computer_name,computer_name);
     s->count++;
     return true;
 }
@@ -55,4 +63,12 @@ bool vibe_agent_dismiss(vibe_agent_alert_t *s) {
     if (!s->visible) return false;
     s->visible=false;s->visible_until=0;s->count=0;
     return true;
+}
+
+void vibe_agent_remove_computer(vibe_agent_alert_t *s,uint64_t computer) {
+    for(unsigned i=0;i<s->count;) {
+        if(s->items[i].computer==computer){--s->count;memmove(s->items+i,s->items+i+1,(s->count-i)*sizeof(s->items[0]));}
+        else ++i;
+    }
+    if(s->visible && s->active.computer==computer){s->visible=false;s->visible_until=0;}
 }

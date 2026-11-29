@@ -92,14 +92,17 @@ static void *service_thread(void *unused) {(void)unused;vibe_voice_uplink_servic
 int main(void) {
     assert(vibe_voice_uplink_init((vibe_voice_uplink_ports_t){0})==ESP_ERR_INVALID_ARG);
     assert(vibe_voice_uplink_init((vibe_voice_uplink_ports_t){.owner=current_owner,.links=links,.send=send_frame,.wake=wake,.activity=platform_activity,.acquire=storage_acquire,.release=storage_release})==ESP_OK);
-    assert(!vibe_voice_begin(1,owner,(vibe_voice_mode_t)99,false) && allocations==0);
-    assert(vibe_voice_begin(1,owner,V_VOICE_STREAM,false)==V_VOICE_TX_SLOTS && allocations==1);
+    assert(!vibe_voice_begin(1,owner,(vibe_voice_mode_t)99,false,false) && allocations==0);
+    assert(vibe_voice_begin(1,owner,V_VOICE_STREAM,false,true)==V_VOICE_TX_SLOTS && allocations==1);
+    enqueue(1,0);
+    vibe_voice_uplink_service(true);
+    assert(sends[0]==0 && sends[1]==0 && tx.slots[0].pending==3 && power_active);
     assert(!vibe_voice_uplink_is_ready(1,owner) && !vibe_voice_uplink_can_overtake_control());
     vibe_voice_uplink_ready(2,owner);assert(!vibe_voice_uplink_is_ready(1,owner));
     vibe_voice_uplink_ready(1,owner);assert(vibe_voice_uplink_is_ready(1,owner) && vibe_voice_uplink_can_overtake_control());
-    enqueue(1,0);
     assert(sends[0]==0 && sends[1]==0); /* Capture has no transport side effects. */
     hold_ble=true;
+    clock_ms+=20;
     pthread_t thread;assert(!pthread_create(&thread,NULL,service_thread,NULL));
     pthread_mutex_lock(&barrier_lock);
     while (!entered_ble) pthread_cond_wait(&barrier,&barrier_lock);
@@ -108,12 +111,15 @@ int main(void) {
     for (unsigned seq=1;seq<10;seq++) enqueue(1,seq);
     /* Capture and a new request remain operable during an in-flight old send. */
     vibe_voice_end(1,owner);
-    assert(vibe_voice_begin(2,owner,V_VOICE_STREAM,false)==V_VOICE_TX_SLOTS && allocations==1);
+    assert(vibe_voice_begin(2,owner,V_VOICE_STREAM,false,true)==V_VOICE_TX_SLOTS && allocations==1);
     enqueue(2,0);
     pthread_mutex_lock(&barrier_lock);hold_ble=false;pthread_cond_broadcast(&barrier);pthread_mutex_unlock(&barrier_lock);
     assert(!pthread_join(thread,NULL));
     assert(tx.session==2 && tx.sent[1]==0 && tx.slots[0].pending==3);
     assert(power_active && power_starts==1 && !power_stops); /* Replacement reuses the lease. */
+    unsigned before_ready=sends[0]+sends[1];clock_ms+=20;vibe_voice_uplink_service(true);
+    assert(sends[0]+sends[1]==before_ready && tx.slots[0].pending==3);
+    vibe_voice_uplink_ready(2,owner);
     fail_wifi=true;fail_ble=false;clock_ms+=20;
     vibe_voice_uplink_service(true);
     assert(tx.sent[1]==1 && tx.sent[0]==0 && tx.slots[0].pending==1);
@@ -135,8 +141,8 @@ int main(void) {
     assert(counters.wifi_oom==1 && counters.wifi_error==ENOMEM && counters.ble>=1);
     vibe_voice_end(2,owner);clock_ms+=601;vibe_voice_uplink_service(true);
     assert(!allocations && !tx.slots && vibe_voice_uplink_wait(30000)==30000);
-    fail_memory=true;assert(!vibe_voice_begin(3,owner,V_VOICE_STREAM,false) && !allocations);
-    fail_memory=false;assert(vibe_voice_begin(3,owner,V_VOICE_LEGACY,false)==V_VOICE_TX_SLOTS);
+    fail_memory=true;assert(!vibe_voice_begin(3,owner,V_VOICE_STREAM,false,false) && !allocations);
+    fail_memory=false;assert(vibe_voice_begin(3,owner,V_VOICE_LEGACY,false,false)==V_VOICE_TX_SLOTS);
     enqueue(3,0);
     unsigned ble_before=sends[1];clock_ms+=20;vibe_voice_uplink_service(true);
     assert(wire_mode==V_VOICE_LEGACY && sends[1]==ble_before && tx.sent[0]==1);
@@ -144,7 +150,7 @@ int main(void) {
     assert(!allocations && wakes>0 && !power_active && power_starts==power_stops);
     for(unsigned cycle=0;cycle<100;cycle++) {
         uint64_t session=100+cycle;
-        assert(vibe_voice_begin(session,owner,V_VOICE_STREAM,false)==V_VOICE_TX_SLOTS);
+        assert(vibe_voice_begin(session,owner,V_VOICE_STREAM,false,false)==V_VOICE_TX_SLOTS);
         unsigned sent_before=sends[0]+sends[1];
         clock_ms+=20;vibe_voice_uplink_service(false);
         assert(power_active && sends[0]+sends[1]==sent_before); /* Preparing is already performance-sensitive. */
@@ -159,7 +165,7 @@ int main(void) {
     const unsigned delays[]={0,1,20,100,120,249,250,251,599,600,601,700};
     for(unsigned i=0;i<sizeof(delays)/sizeof(delays[0]);i++) for(unsigned failed=0;failed<2;failed++) {
         capture_session=500+2*i+failed;capture_delay_ms=delays[i];
-        assert(vibe_voice_begin(capture_session,owner,V_VOICE_STREAM,false)==V_VOICE_TX_SLOTS);
+        assert(vibe_voice_begin(capture_session,owner,V_VOICE_STREAM,false,false)==V_VOICE_TX_SLOTS);
         enqueue(capture_session,0);capture_during_wifi=true;fail_wifi=failed;
         ble_sequence=UINT32_MAX;clock_ms+=20;vibe_voice_uplink_service(true);
         assert(!capture_during_wifi && ble_sequence!=UINT32_MAX);

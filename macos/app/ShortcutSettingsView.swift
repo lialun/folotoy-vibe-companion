@@ -33,15 +33,17 @@ struct InputMethodSettingsView:View {
 
 struct ShortcutKeycaps:View {
     let spec:String
+    var sideSpecific=true
+    private var labels:[String] {Shortcut.displayKeys(spec).map{sideSpecific ? $0:$0.replacingOccurrences(of:"左 ",with:"").replacingOccurrences(of:"右 ",with:"")}}
     var body:some View {
         HStack(spacing:5) {
-            ForEach(Array(Shortcut.displayKeys(spec).enumerated()),id:\.offset) { _,label in
+            ForEach(Array(labels.enumerated()),id:\.offset) { _,label in
                 Text(label).font(.system(size:12,weight:.medium,design:.monospaced))
                     .padding(.horizontal,9).padding(.vertical,7)
                     .background(Palette.background,in:RoundedRectangle(cornerRadius:6))
                     .overlay(RoundedRectangle(cornerRadius:6).stroke(Palette.line,lineWidth:1))
             }
-        }.accessibilityElement(children:.ignore).accessibilityLabel(Shortcut.displayKeys(spec).joined(separator:" + "))
+        }.accessibilityElement(children:.ignore).accessibilityLabel(labels.joined(separator:" + "))
     }
 }
 struct ShortcutSettingsView:View {
@@ -65,33 +67,43 @@ struct ShortcutSettingsView:View {
             }
         }.padding(14).background(Palette.background.opacity(0.5),in:RoundedRectangle(cornerRadius:9))
             .sheet(isPresented:$editing) {
-                ShortcutRecorderSheet(original:model.shortcut) { value in
-                    model.shortcut=value;model.saveShortcut()
-                }
+                ShortcutRecorderSheet(original:model.shortcut,conflict:{ value in
+                    ComputerSwitchBinding.parse(model.switchShortcut)?.conflicts(with:value)==true ? "与切到本机的快捷键相同，请换一个组合。":nil
+                }) { value in model.shortcut=value;model.saveShortcut();return true }
+                    .onAppear{model.onShortcutRecording?(true)}.onDisappear{model.onShortcutRecording?(false)}
             }
     }
 }
-private struct ShortcutRecorderSheet:View {
+struct ShortcutRecorderSheet:View {
     let original:String
-    let save:(String)->Void
+    var computerSwitch=false
+    var conflict:((String)->String?)?=nil
+    let save:(String)->Bool
     @Environment(\.dismiss) private var dismiss
     @State private var candidate=""
     @State private var recording=true
     @State private var error=""
+    @State private var captureGeneration=0
     var body:some View {
         VStack(alignment:.leading,spacing:18) {
-            Text("更改按住说话快捷键").font(.system(size:19,weight:.semibold))
-            Text(recording ? "按下组合键，Esc 取消。" : "确认后保存，并同步输入法设置。")
+            Text(computerSwitch ? "更改切换电脑快捷键":"更改按住说话快捷键").font(.system(size:19,weight:.semibold))
+            Text(recording ? "按下组合键，Esc 取消。" : computerSwitch ? "在想使用的电脑上按此快捷键。":"确认后保存，并同步输入法设置。")
                 .font(.system(size:12)).foregroundStyle(Palette.muted)
             ZStack {
                 RoundedRectangle(cornerRadius:10).fill(Palette.background)
                 RoundedRectangle(cornerRadius:10).stroke(recording ? Palette.accent : Palette.line,lineWidth:2)
                 if recording {
                     Label("正在等待按键…",systemImage:"keyboard").foregroundStyle(Palette.accent)
-                } else { ShortcutKeycaps(spec:candidate) }
+                } else { ShortcutKeycaps(spec:candidate,sideSpecific:!computerSwitch) }
                 if recording {
-                    ShortcutCaptureView(capture:{ value in candidate=value;recording=false;error="" },cancel:{ dismiss() },failure:{ error=$0 })
-                        .frame(width:1,height:1)
+                    ShortcutCaptureView(capture:{ value in
+                        if computerSwitch {
+                            guard let binding=ComputerSwitchBinding.parse(value) else {error="请使用 Control 或 Command 加字母、数字或空格。";captureGeneration+=1;return}
+                            candidate=binding.spec
+                        } else {candidate=value}
+                        recording=false;error=""
+                    },cancel:{ dismiss() },failure:{ error=$0 })
+                        .frame(width:1,height:1).id(captureGeneration)
                 }
             }.frame(height:80)
             if !error.isEmpty { Text(error).font(.system(size:11)).foregroundStyle(.orange) }
@@ -99,11 +111,11 @@ private struct ShortcutRecorderSheet:View {
                 Text(Shortcut.guidance(candidate)).font(.system(size:11)).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
             }
             HStack {
-                Button("恢复默认") { candidate="ctrl+option+v";recording=false;error="" }
+                Button("恢复默认") { candidate=computerSwitch ? ComputerSwitchBinding.defaultSpec:"ctrl+option+v";recording=false;error="" }
                 if !recording { Button("重新录入") { recording=true;error="" } }
                 Spacer()
                 Button("取消") { dismiss() }
-                Button("保存快捷键") { save(candidate);dismiss() }
+                Button("保存快捷键") { if let message=conflict?(candidate) {error=message;return};if save(candidate) {dismiss()} else {error="快捷键无法使用，请换一个组合。"} }
                     .buttonStyle(.borderedProminent).disabled(recording || candidate==original || (try? Shortcut.resolve(candidate)) == nil)
             }.controlSize(.small)
         }.padding(24).frame(width:510).background(Palette.surface).foregroundStyle(Palette.text).tint(Palette.accent).preferredColorScheme(.dark)
@@ -152,6 +164,38 @@ private struct ShortcutCaptureView:NSViewRepresentable {
         private func finish(_ keys:[CGKeyCode]) {
             guard let value=Shortcut.recordedSpec(keys) else { failure?("无法录入此组合，请重试。");return }
             completed=true;capture?(value)
+        }
+    }
+}
+
+struct ComputerSwitchSettingsView:View {
+    @ObservedObject var model:AppModel
+    @State private var editing=false
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                VStack(alignment:.leading,spacing:7) {
+                    HStack(spacing:5) {
+                        Text("切到本机快捷键")
+                        Image(systemName:"questionmark.circle")
+                            .accessibilityLabel("切到本机快捷键说明")
+                            .help("同时使用两台电脑时，在想使用的电脑上按此快捷键，即可把Vibe伴侣切换到这台电脑。\n两台电脑均需先在设备上完成首次确认。")
+                    }.font(.system(size:11)).foregroundStyle(Palette.muted)
+                    ShortcutKeycaps(spec:model.switchShortcut,sideSpecific:false)
+                }
+                Spacer()
+                Button("更改快捷键") {editing=true}.buttonStyle(.bordered).controlSize(.small)
+            }
+            Text("在要使用的电脑上按一次，无需打开主窗口。").font(.system(size:11)).foregroundStyle(Palette.muted)
+            if !model.switchShortcutError.isEmpty {
+                Text(model.switchShortcutError).font(.system(size:11)).foregroundStyle(.orange)
+            }
+        }.padding(14).background(Palette.background.opacity(0.5),in:RoundedRectangle(cornerRadius:9))
+        .sheet(isPresented:$editing) {
+            ShortcutRecorderSheet(original:model.switchShortcut,computerSwitch:true,conflict:{ value in
+                ComputerSwitchBinding.parse(value)?.conflicts(with:model.shortcut)==true ? "与语音输入快捷键相同，请换一个组合。":nil
+            }) {model.saveSwitchShortcut($0)}
+                .onAppear{model.onShortcutRecording?(true)}.onDisappear{model.onShortcutRecording?(false)}
         }
     }
 }

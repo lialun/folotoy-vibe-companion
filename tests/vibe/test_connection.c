@@ -4,6 +4,8 @@
 #include "trusted_computers.h"
 #include "voice_tx.h"
 #include "cJSON.h"
+#include "agent_alert.h"
+#include <time.h>
 #include <assert.h>
 #include <arpa/inet.h>
 #include <stdio.h>
@@ -20,8 +22,13 @@ static uint32_t owner_generation=1;
 static uint32_t release_generation;
 static bool release_after_send;
 static uint64_t last_sent_ms;
+static uint32_t boot_nonce=1234;
+static bool voice_streaming,test_keys_held;
+static bool vibe_input_idle(void) {return !test_keys_held;}
+static void vibe_input_switching(bool switching) {(void)switching;}
 static char owner_client[37],posted[1537],reply[256];
 static unsigned post_count,hello_count;
+static unsigned connection_changes;
 static uint32_t posted_generation;
 static unsigned repair_count;
 static unsigned feedback_count;
@@ -38,8 +45,8 @@ static bool hello_authorized,hello_checked,hello_trusted;
 static vibe_trusted_computers_t v_computers;
 static bool v_legacy_computer;
 static unsigned char v_quotas[8];
-static struct { bool ble_peer,provisioning,voice_feedback,peer,audio_ready,hotkey_ready,radio_pcm,voice_v2,voice_repair,voice_handshake,voice_interleave;unsigned heartbeat_ms;uint64_t peer_seen_ms;char token[65];vibe_connection_request_t connection_request; } v_status;
-static struct { bool recording; } v_model;
+static struct { bool ble_peer,provisioning,voice_feedback,peer,audio_ready,hotkey_ready,radio_pcm,voice_v2,voice_repair,voice_handshake,voice_interleave,audio_busy,computer_switch,switching;uint64_t switch_feedback_until;char notice[96];unsigned heartbeat_ms;uint64_t peer_seen_ms;char token[65];vibe_connection_request_t connection_request; vibe_agent_alert_t agent_alert; } v_status;
+static struct { bool recording,radio_active,screen_on;uint64_t last_activity_ms; } v_model;
 typedef struct { unsigned heartbeat;bool paired;char device[18]; } link_snapshot_t;
 static bool locks[3];
 static void xSemaphoreTake(int lock,int wait) { (void)wait;assert(!locks[lock]);assert(!(lock==1 && locks[2]));locks[lock]=true; }
@@ -47,6 +54,9 @@ static void xSemaphoreGive(int lock) { assert(locks[lock]);locks[lock]=false; }
 static uint64_t vibe_now(void) { return now_ms; }
 static link_snapshot_t link_snapshot(void) { return (link_snapshot_t){.heartbeat=5000,.paired=v_computers.count>0 || v_legacy_computer,.device="aabbccddeeff"}; }
 static size_t copy_text(char *to,const char *from,size_t cap) { size_t n=strlen(from);snprintf(to,cap,"%s",from);return n; }
+#ifdef strlcpy
+#undef strlcpy
+#endif
 #define strlcpy copy_text
 static bool vibe_json_depth_ok(const char *text,size_t n) { (void)text;return n>0; }
 static bool vibe_message_post_link_json(int queue,const char *text,size_t n,uint32_t generation) {
@@ -79,8 +89,15 @@ static bool vibe_voice_uplink_feedback(const vibe_voice_feedback_t *feedback,uin
     assert(feedback->session==1 && feedback->id==1 && owner==owner_generation && !locks[1] && !locks[2]);
     ++feedback_count;return true;
 }
+static char switch_event_json[512];
+enum {V_DELIVERY_CRITICAL};
+static void vibe_send_json_owned(const char *json,uint32_t owner,int delivery) {
+    (void)owner;(void)delivery;snprintf(switch_event_json,sizeof(switch_event_json),"%s",json);
+}
+static void connection_changed(void) {++connection_changes;}
 #define sendto capture_send
 #include "link_owner.inc"
+static int vibe_ble_try_control(uint16_t h,const void *p,size_t n){return vibe_ble_send_to(h,2,p,n);}
 #include "link_receive.inc"
 #include "link_release.inc"
 static struct sockaddr_in endpoint(unsigned host,unsigned port) {
@@ -95,8 +112,90 @@ static void reset(bool bound) {
     v_computers=(vibe_trusted_computers_t){0};v_legacy_computer=bound;
     ble_owner=false;prefer_ble=false;owner_seen=wifi_seen=ble_seen=0;owner_generation=1;owner_client[0]=0;post_count=hello_count=0;v_model.recording=false;
     release_generation=0;release_after_send=false;last_sent_ms=0;
+    memset(&computer_switch,0,sizeof(computer_switch));voice_streaming=false;test_keys_held=false;
+    memset(&v_model,0,sizeof(v_model));connection_changes=0;
+}
+static void test_quick_switch(void) {
+    struct sockaddr_in a=endpoint(0xc0a80102,51001),b=endpoint(0xc0a80103,51002),intruder=endpoint(0xc0a80104,51003);
+    const char *a_id="11111111-1111-1111-1111-111111111111",*b_id="33333333-3333-3333-3333-333333333333";
+    const char *r_id="44444444-4444-4444-4444-444444444444";
+    char a_token[65],b_token[65],status[512],request[512],yield[512];
+    memset(a_token,'a',64);a_token[64]=0;memset(b_token,'b',64);b_token[64]=0;
+    for (unsigned cycle=0;cycle<100;cycle++) {
+        reset(false);now_ms+=10000;
+        assert(vibe_trusted_put(&v_computers,a_id,a_token) && vibe_trusted_put(&v_computers,b_id,b_token));
+        snprintf(status,sizeof(status),"{\"role\":\"pc\",\"type\":\"pc.status\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\"}",a_id,a_token);
+        bool a_ble=(cycle&1)!=0,b_ble=(cycle&2)!=0;
+        receive(3,status,a,a_ble);v_status.computer_switch=true;
+        assert(v_model.screen_on && v_model.last_activity_ms==now_ms && connection_changes);
+        v_model.screen_on=false;unsigned wake_count=connection_changes;
+        receive(3,status,a,a_ble);
+        assert(!v_model.screen_on && connection_changes==wake_count); /* Heartbeats leave standby asleep. */
+        uint32_t original=owner_generation;
+        snprintf(request,sizeof(request),"{\"type\":\"connection.switch\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"request\":\"%s\",\"name\":\"Computer B\",\"owner\":%u,\"boot\":1234}",b_id,b_token,r_id,original);
+        char foreign[512];strcpy(foreign,request);memcpy(strstr(foreign,"aabbccddeeff"),"001122334455",12);
+        receive(2,foreign,b,b_ble);assert(!computer_switch.active && owner_generation==original && !v_model.screen_on);
+        strcpy(foreign,request);memset(strstr(foreign,b_token),'c',64);
+        receive(2,foreign,b,b_ble);assert(!computer_switch.active && owner_generation==original && !v_model.screen_on);
+        receive(3,"{\"role\":\"pc\"}",intruder,false);assert(owner_generation==original && !v_model.screen_on);
+        test_keys_held=true;receive(2,request,b,b_ble);assert(!computer_switch.active && strstr(reply,"busy"));test_keys_held=false;
+        voice_streaming=true;receive(2,request,b,b_ble);assert(!computer_switch.active && owner_generation==original);voice_streaming=false;
+        v_status.computer_switch=false;receive(2,request,b,b_ble);assert(!computer_switch.active && strstr(reply,"approvalRequired"));v_status.computer_switch=true;
+        v_status.provisioning=true;receive(2,request,b,b_ble);assert(!computer_switch.active && strstr(reply,"busy"));v_status.provisioning=false;
+        receive(2,request,b,b_ble);assert(computer_switch.active && v_status.switching && !strcmp(owner_client,a_id));
+        assert(strstr(switch_event_json,"connection.yield"));
+        uint64_t until=computer_switch.until;
+        receive(2,request,b,b_ble);assert(computer_switch.active && computer_switch.until==until && strstr(reply,"preparing"));
+        snprintf(yield,sizeof(yield),"{\"type\":\"connection.yield\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"request\":\"%s\",\"owner\":%u,\"boot\":1234,\"ready\":true}",a_id,a_token,r_id,original);
+        receive(2,yield,intruder,a_ble);assert(owner_generation==original && computer_switch.active);
+        if (cycle%4==0) {
+            now_ms+=2501;switch_tick(now_ms);assert(!computer_switch.active && !v_status.switching && owner_generation==original && strstr(reply,"unavailable"));
+        } else if (cycle%4==1) {
+            test_keys_held=true;receive(2,yield,a,a_ble);assert(!computer_switch.active && owner_generation==original && strstr(reply,"busy"));test_keys_held=false;
+        } else if (cycle%4==2) {
+            assert(vibe_trusted_remove(&v_computers,b_id));receive(2,yield,a,a_ble);assert(!computer_switch.active && owner_generation==original);
+        } else {
+            receive(2,yield,a,a_ble);assert(!computer_switch.active && !v_status.switching && owner_generation==original+1 && !strcmp(owner_client,b_id));
+            assert(v_model.screen_on && v_model.last_activity_ms==now_ms && v_status.switch_feedback_until>now_ms);
+            v_model.screen_on=false;wake_count=connection_changes;
+            receive(2,yield,a,a_ble);assert(owner_generation==original+1);
+            receive(2,request,b,b_ble);assert(owner_generation==original+1 && strstr(reply,"switched"));
+            assert(!v_model.screen_on && connection_changes==wake_count); /* Mirrored retries cannot wake again. */
+            /* An old copy cannot reclaim the device after the owner changes. */
+            select_owner_locked(a_id,a_token);uint32_t latest=owner_generation;
+            receive(2,request,b,false);assert(owner_generation==latest && strstr(reply,"stale"));
+        }
+    }
+    puts("Quick handover: trusted ownership, yield acknowledgement, held keys, voice tails, duplicate mirrors, stale requests, timeouts and revocation PASS");
+}
+static void test_notification_observers(void) {
+    reset(false);const char *a_id="11111111-1111-1111-1111-111111111111",*b_id="33333333-3333-3333-3333-333333333333";
+    char a_token[65],b_token[65],body[768],status[400];memset(a_token,'a',64);a_token[64]=0;memset(b_token,'b',64);b_token[64]=0;
+    assert(vibe_trusted_put(&v_computers,a_id,a_token) && vibe_trusted_put(&v_computers,b_id,b_token));
+    struct sockaddr_in a=endpoint(0xc0a80102,51001),b=endpoint(0xc0a80103,51002);
+    snprintf(status,sizeof(status),"{\"role\":\"pc\",\"type\":\"pc.status\",\"client\":\"%s\",\"device\":\"aabbccddeeff\",\"token\":\"%s\"}",a_id,a_token);receive(3,status,a,false);
+    uint32_t owner=owner_generation;uint64_t seen=owner_seen;unsigned posts=post_count;
+    snprintf(body,sizeof(body),"{\"type\":\"agent.notify\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"id\":\"44444444-4444-4444-4444-444444444444\",\"agent\":\"codex\",\"kind\":\"completed\",\"computerLabel\":\"Work Mac\",\"ttl_ms\":120000,\"expires\":4102444800}",b_id,b_token);
+    v_model.recording=true;receive(2,body,b,false);assert(!v_status.agent_alert.count);v_model.recording=false;
+    voice_streaming=true;receive(2,body,b,true);assert(!v_status.agent_alert.count);voice_streaming=false;
+    receive(2,body,b,false);assert(v_status.agent_alert.count==1 && !strcmp(v_status.agent_alert.items[0].computer_name,"Work Mac"));
+    assert(owner_generation==owner && owner_seen==seen && post_count==posts && peer.sin_port==a.sin_port);
+    assert(strstr(reply,"accepted"));receive(2,body,b,true);assert(v_status.agent_alert.count==1);
+    assert(vibe_trusted_configure(&v_computers,b_id,"Office","Office",false));receive(2,body,b,false);assert(strstr(reply,"disabled"));
+    assert(vibe_trusted_remove(&v_computers,b_id));receive(2,body,b,false);assert(strstr(reply,"untrusted"));
+    assert(owner_generation==owner && owner_seen==seen && peer.sin_port==a.sin_port);
+    /* Absolute expiry caps a deferred event instead of renewing its age at
+     * every retry, even when clocks differ slightly. */
+    const char *sample="{\"id\":\"55555555-5555-5555-5555-555555555555\",\"agent\":\"claude\",\"kind\":\"approval\",\"ttl_ms\":120000,\"expires\":1800000002}";
+    cJSON *o=cJSON_Parse(sample);vibe_agent_alert_t alerts={0};
+    assert(vibe_agent_notification(&alerts,o,&v_computers.entries[0],100,1800000000));
+    assert(alerts.items[0].expires==2100 && alerts.count==1);
+    assert(!vibe_agent_notification(&alerts,o,&v_computers.entries[0],100,1800000003));
+    cJSON_ReplaceItemInObject(o,"ttl_ms",cJSON_CreateNumber(120001));
+    assert(!vibe_agent_notification(&alerts,o,&v_computers.entries[0],100,1800000000));cJSON_Delete(o);
 }
 int main(void) {
+    test_notification_observers();
     struct sockaddr_in a=endpoint(0xc0a80102,51001),b=endpoint(0xc0a80103,51002),ble=endpoint(0x7f000001,1);
     const char *client="11111111-1111-1111-1111-111111111111",*request="22222222-2222-2222-2222-222222222222";
     const char *credential="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -245,5 +344,6 @@ int main(void) {
     receive(2,full,b,false);assert(strstr(reply,"full") && v_status.connection_request.phase==V_CONNECT_NONE);
     assert(!strcmp(owner_client,client) && v_computers.count==4);
     receive(2,ask,a,false);assert(strstr(reply,"pending")); /* Existing computers can rotate their credential when full. */
+    test_quick_switch();
     puts("Connection ingress: physical approval, credential commitment, timeout, refusal, busy, dual link, generation isolation and 100 unpair/re-pair cycles PASS");
 }

@@ -8,7 +8,10 @@ struct ConnectionState {
     var transport=ConnectionTransport.wifi,bluetoothStatus=""
     var bluetoothLinkActive=false,connectionRequestActive=false,waitingForConfirmation=false,wifiConnected=false,bleConnected=false
     var bluetoothPairingRepairRequired=false
+    var phase=ConnectionPhase.searching,detail="",connectionNotice=""
+    var canSwitch=false
     var permission=false,audio=false,packets=0,dropped=0,error=""
+    var computerManagement=false
     var powerAvailable=false,powerLoading=false,powerError=""
     var powerSnapshot:PowerSnapshot?
 }
@@ -58,6 +61,12 @@ final class Engine {
     private var connectionRequest="",requestStarted=Date.distantPast,lastRequest=Date.distantPast,connectIntent=false
     private var requestDelivered=false
     private var waitingForOwner=false
+    private lazy var computerSwitch=makeComputerSwitch()
+    private var fastSwitchUntil:TimeInterval=0
+    private var switchResultUntil:TimeInterval=0
+    var onSwitchResult:((String)->Void)?
+    private var ownerEpoch:UInt32=0,ownerBoot:UInt32=0
+    private var noticeUntil:TimeInterval=0
     private var wifiLastSeen=Date.distantPast,bleLastSeen=Date.distantPast
     private var connectionMessage="",searchStarted=Date()
     private var lastSeen=Date.distantPast,lastBeacon=Date.distantPast
@@ -69,10 +78,14 @@ final class Engine {
     private var settingsRevision:UInt32?
     private var weatherCapable=false,weatherJob:WeatherFetch?,weatherLocation:WeatherLocation?,weatherGeneration=0,weatherHasAir=false
     private var nextWeather=Date.distantPast
-    private var agentCapable=false
+    private var agentCapable=false,agentMulti=false,computerManagement=false
+    private var computers:[PairedComputer]=[],computerRevision=""
+    var onComputers:(([PairedComputer],String,String)->Void)?
     private var quotaCapable=false,quotaSamples:[AgentID:AgentQuotaSample]=[:],quotaSent:[AgentID:(String,Date)]=[:]
     private var quotaAcceptanceReply:(([String:Any])->Void)?
     private var slowHeartbeat=false,lastReadiness=""
+    private var powerHistory:PowerHistoryStore?
+    private var powerSamples=PowerSampleSchedule()
     private var peerTimeout:TimeInterval { ConnectionTiming.sessionTimeout }
     private var agentPending:[String:(body:[String:Any],expires:Date,at:Date,tries:Int)]=[:]
     var onAgentResult:((String)->Void)?
@@ -99,6 +112,9 @@ final class Engine {
         }
         inputCommands.log={ [weak self] message in self?.voiceLog.notice("\(message,privacy:.public)") }
         lifecycle.userPaused=connectionPaused
+#if !VIBE_VOICE_BENCH
+        if !preview {powerHistory=PowerHistoryStore()}
+#endif
         if preview { return }
         clientID=ComputerIdentity.load()
         device=UserDefaults.standard.string(forKey:"device") ?? ""
@@ -135,18 +151,18 @@ final class Engine {
         ble.onDisconnected={ [weak self] message in
             guard let self=self,!self.powerSuspended else { return }
             self.bleLastSeen = .distantPast;self.updateTransport()
-            if !self.paused && !self.waitingForOwner && Date().timeIntervalSince(self.wifiLastSeen)>ConnectionTiming.linkFresh { self.connectionMessage=message }
+            self.voiceLog.info("BLE reconnect: \(message,privacy:.public)")
             self.publish()
         }
         ble.onAuthenticationFailed={ [weak self] message in
             guard let self=self,!self.powerSuspended else { return }
             self.bleLastSeen = .distantPast
-            if Date().timeIntervalSince(self.wifiLastSeen)>ConnectionTiming.linkFresh { self.connectionMessage=message }
+            self.voiceLog.info("BLE authentication: \(message,privacy:.public)")
             self.publish()
         }
         ble.onStatus={ [weak self] status in
-            guard let self=self,!self.powerSuspended else { return };self.state.bluetoothStatus=status
-            if !self.paused && !self.waitingForOwner && !self.authenticated && self.connectionRequest.isEmpty { self.connectionMessage=status }
+            guard let self=self,!self.powerSuspended else { return }
+            self.voiceLog.info("BLE status: \(status,privacy:.public)")
             self.publish()
         }
         ble.onPairingRepairChanged={ [weak self] id,required in
@@ -164,18 +180,29 @@ final class Engine {
         if !force && now-lastAudioUI<0.2 {return};lastAudioUI=now
         state.device=device;state.connected=authenticated && peer != nil && Date().timeIntervalSince(lastSeen)<peerTimeout
         state.devices=discovery.visible();state.paused=paused;state.transport=transport;state.bluetoothLinkActive=bluetooth?.isActive ?? false
+        state.computerManagement=authenticated && computerManagement
         state.canPair=false;state.connectionRequestActive = !connectionRequest.isEmpty
         state.waitingForConfirmation = state.connectionRequestActive && requestDelivered
         state.wifiConnected=authenticated && Date().timeIntervalSince(wifiLastSeen)<ConnectionTiming.linkFresh
         state.bleConnected=authenticated && Date().timeIntervalSince(bleLastSeen)<ConnectionTiming.linkFresh
         state.paired = !token.isEmpty && authenticated;state.recording=active
         if !powerSuspended {state.audio=audioAvailable}
+        let selected=device,available=state.devices.contains{$0.id==device}
+        if !selected.isEmpty && !available {
+            state.devices.append(DiscoveredDevice(id:selected,endpoint:sockaddr_in(),paired:!token.isEmpty,busy:false,selection:false,seen:.distantPast))
+        }
+        state.bluetoothStatus=bluetooth?.availabilityMessage ?? ""
+        state.canSwitch = !token.isEmpty && !device.isEmpty && !state.connected && available && !state.connectionRequestActive && !computerSwitch.requesting && !computerSwitch.yielding
+        if now>=noticeUntil {state.connectionNotice=""}
+        let presentation=ConnectionPresentation.resolve(selected:!selected.isEmpty,available:available,hasDevices:!state.devices.isEmpty,
+            connected:state.connected,recording:active,paused:paused,occupied:waitingForOwner,
+            requesting:state.connectionRequestActive,confirmation:state.waitingForConfirmation,
+            switching:computerSwitch.requesting || computerSwitch.yielding,trusted:!token.isEmpty,
+            searchAge:Date().timeIntervalSince(searchStarted),notice:connectionMessage)
+        state.phase=presentation.phase;state.message=presentation.title;state.detail=presentation.detail
         var copy=state
-        let needsConnection=token.isEmpty,paused=self.paused,message=connectionMessage,selected=device,searchAge=Date().timeIntervalSince(searchStarted)
-        let targetAvailable=state.devices.contains(where:{$0.id==device})
         DispatchQueue.main.async {
             copy.permission=self.inputPermitted
-            copy.message=copy.recording ? "正在语音输入" : copy.connected ? "已连接" : !message.isEmpty ? message : paused ? "已断开" : selected.isEmpty ? (copy.devices.isEmpty ? (searchAge>10 ? "未发现设备" : "正在查找设备…") : "请选择设备") : !targetAvailable && searchAge>10 ? "未发现所选设备" : !copy.paired && !copy.waitingForConfirmation && needsConnection ? "点击设备连接" : "正在连接…"
             self.onState?(copy)
         }
     }
@@ -237,20 +264,36 @@ final class Engine {
         if !self.authenticated && self.connectionRequest.isEmpty && self.token.isEmpty { self.beginConnectionRequest() }
         self.bluetooth?.scan();self.bluetooth?.connect(self.device,resetBackoff:true);self.publish()
     } }
-    private func selectDeviceNow(_ id:String) {
-        guard running,!powerSuspended,let found=discovery.devices[id] else { return }
+    func switchToThisComputer() {work.async {
+        guard self.switchResultUntil==0 else{return}
+        self.switchResultUntil=ProcessInfo.processInfo.systemUptime+15
+        guard self.running,!self.powerSuspended else {self.switchNotice("连接尚未就绪，请稍后再试");return}
+        guard !self.device.isEmpty else {self.switchNotice("请先在 App 中连接设备");return}
+        if self.authenticated {self.switchNotice("Vibe伴侣已在本机使用");return}
+        guard let found=self.discovery.devices[self.device],found.hasWiFi || found.hasBLE else {self.switchNotice("设备未上线，暂时无法切换");return}
+        self.selectDeviceNow(self.device,reportSwitchResult:true)
+    }}
+    private func selectDeviceNow(_ id:String,reportSwitchResult:Bool=false) {
+        guard running,!powerSuspended,let found=discovery.devices[id],found.hasWiFi || found.hasBLE else { return }
+        switchResultUntil=reportSwitchResult ? ProcessInfo.processInfo.systemUptime+15:0
+        computerSwitch.reset();fastSwitchUntil=0;ownerBoot=0;ownerEpoch=0
         cancelConnectionRequest()
         if authenticated { send(["type":"pc.disconnect","token":token]) }
-        bluetooth?.disconnect();disconnect("已切换设备");device=id;token=PairingStore.load(id) ?? ""
+        bluetooth?.disconnect();disconnect("已切换设备");
+        if device != id {computers=[];computerRevision="";DispatchQueue.main.async{self.onComputers?([],"","")}}
+        device=id;token=PairingStore.load(id) ?? ""
         transport=found.hasWiFi ? .wifi : .bluetooth
         state.powerSnapshot=nil;state.bluetoothPairingRepairRequired=false;state.bluetoothStatus="";candidateToken="";waitingForOwner=false;peer=found.hasWiFi ? found.endpoint : Self.bleEndpoint
         paused=false;connectionMessage="";connectIntent=true
+        state.connectionNotice="";noticeUntil=0
+        if !token.isEmpty {fastSwitchUntil=ProcessInfo.processInfo.systemUptime+8}
         if found.hasBLE { bluetooth?.connect(id,resetBackoff:true) }
         if token.isEmpty { beginConnectionRequest() } else { beacon(broadcast:false) }
         publish()
     }
     func cancelConnection() { paused=true;work.async {
-        self.cancelConnectionRequest();self.paused=true;self.bluetooth?.disconnect();self.disconnect("已取消连接");self.connectionMessage="已取消连接";self.publish()
+        self.switchResultUntil=0
+        self.computerSwitch.reset();self.fastSwitchUntil=0;self.cancelConnectionRequest();self.paused=true;self.bluetooth?.disconnect();self.disconnect("已取消连接");self.connectionMessage="已取消连接";self.publish()
     } }
     private func cancelConnectionRequest() {
         if !connectionRequest.isEmpty { sendOnAvailableLinks(connectionBody(type:"connection.cancel")) }
@@ -290,11 +333,14 @@ final class Engine {
         return sent
     }
     func disconnectDevice() { paused=true;work.async {
+        self.switchResultUntil=0
+        self.computerSwitch.reset();self.fastSwitchUntil=0
         if self.authenticated { self.send(["type":"pc.disconnect","token":self.token,"device":self.device,"client":self.clientID]) }
         self.cancelConnectionRequest();self.paused=true;self.disconnect("已断开");self.connectionMessage="已断开";self.publish()
         if self.bluetooth?.isActive==true { self.bluetooth?.disconnect(after:0.5) { [weak self] in self?.paused==true } }
     } }
     func unpairDevice() { work.async {
+        self.computerSwitch.reset();self.fastSwitchUntil=0
         guard self.authenticated else { return };self.request("pc.unpair",extra:[:])
     } }
     @discardableResult private func send(_ body:[String:Any],type:UInt8=2,to target:sockaddr_in?=nil,viaBLE:Bool=false,voice:Bool=false)->Bool {
@@ -359,17 +405,20 @@ final class Engine {
         return result
     }
     private func beacon(broadcast:Bool) {
+        if !broadcast && computerSwitch.yielding {return}
         var body=LANSocket.beacon(port:localPort,token:broadcast ? "" : token,audioReady:audioAvailable,
             hotkeyReady:self.inputPermitted,epoch:Int(Date().timeIntervalSince1970),tz:TimeZone.current.secondsFromGMT()/60)
+        body["computerSwitch"]=true
         if broadcast {
             guard lanEnabled else { return }
             var sent=false
             for dest in destinations() { if send(body,type:3,to:dest) { sent=true } }
-            if !sent && transport == .wifi { state.error="局域网发送失败，请检查网络和局域网权限" }
+            if !sent && transport == .wifi { voiceLog.info("LAN beacon unavailable; discovery continues") }
         } else if !paused { body["device"]=device;body["client"]=clientID;body["primaryTransport"]=transport.rawValue;body.merge(VoiceCapabilities.advertised){_,new in new};body["radioPCM"]=1;body["radioFormats"]=RadioFormat.supportedMask;sendOnAvailableLinks(body,type:3) }
     }
     private func sendStatus() {
-        if !token.isEmpty { send(VoiceCapabilities.advertised.merging(["type":"pc.status","token":token,"radioPCM":1,"radioFormats":RadioFormat.supportedMask,"audioReady":audioAvailable,"hotkeyReady":self.inputPermitted,"epoch":Int(Date().timeIntervalSince1970),"tz":TimeZone.current.secondsFromGMT()/60,"idleHeartbeat":LANSocket.negotiatedHeartbeatSeconds]){_,new in new}) }
+        guard !computerSwitch.yielding else{return}
+        if !token.isEmpty { send(VoiceCapabilities.advertised.merging(["computerSwitch":true,"type":"pc.status","token":token,"radioPCM":1,"radioFormats":RadioFormat.supportedMask,"audioReady":audioAvailable,"hotkeyReady":self.inputPermitted,"epoch":Int(Date().timeIntervalSince1970),"tz":TimeZone.current.secondsFromGMT()/60,"idleHeartbeat":LANSocket.negotiatedHeartbeatSeconds]){_,new in new}) }
     }
     func updateAgentQuotas(_ samples:[AgentQuotaSample]) { work.async {
         let next=Dictionary(uniqueKeysWithValues:samples.map{($0.agent,$0)})
@@ -392,16 +441,63 @@ final class Engine {
     }
     func notifyAgent(_ event:AgentEvent) {
         work.async {
-            guard !self.powerSuspended,self.authenticated,self.peer != nil,!self.token.isEmpty,Date().timeIntervalSince(self.lastSeen)<self.peerTimeout else { DispatchQueue.main.async{self.onAgentResult?("设备离线，本次提醒未发送")};return }
-            guard self.agentCapable else { DispatchQueue.main.async{self.onAgentResult?("请先更新支持 Agent 提醒的设备固件")};return }
-            guard self.agentPending.count<8 else { return }
-            var body=event.deviceBody;body["type"]="agent.notify";body["id"]=event.id;body["token"]=self.token
-            body["ttl_ms"]=10000;body["expires"]=Date().timeIntervalSince1970+10
-            self.agentPending[event.id]=(body,Date().addingTimeInterval(5),Date(),1);self.send(body)
+            guard !self.powerSuspended,!self.paused,!self.token.isEmpty,
+                  (self.authenticated && self.agentCapable) || self.agentMulti else{return}
+            self.pruneAgentNotifications()
+            guard self.agentPending.count<8 else{return}
+            let expires=Date(timeIntervalSince1970:event.created+(self.agentMulti ? 120:10))
+            guard expires>Date() else{return}
+            let name=self.computers.first(where:{$0.id==self.clientID})?.name
+            var body=event.deviceBody
+            body.merge(["type":"agent.notify","id":event.id,"token":self.token,
+                        "computerLabel":PairedComputer.label(name?.isEmpty==false ? name!:PairedComputer.localName()),
+                        "ttl_ms":self.agentMulti ? 120000:10000,"expires":expires.timeIntervalSince1970]){_,new in new}
+            self.agentPending[event.id]=(body,expires,.distantPast,0)
+            self.flushAgentNotifications()
         }
     }
+    private func pruneAgentNotifications() {
+        let now=Date()
+        for (id,entry) in agentPending where now>=entry.expires {agentPending.removeValue(forKey:id)}
+    }
+    private func flushAgentNotifications() {
+        pruneAgentNotifications()
+        guard !powerSuspended,!paused,!active,!computerSwitch.requesting,!computerSwitch.yielding else{return}
+        let now=Date()
+        for (id,entry) in agentPending {
+            if now>=entry.expires {agentPending.removeValue(forKey:id);continue}
+            let cadence:TimeInterval=agentMulti ? 5:0.8
+            guard now.timeIntervalSince(entry.at)>=cadence else{continue}
+            if !agentMulti && entry.tries>=4 {agentPending.removeValue(forKey:id);continue}
+            guard authenticated || agentMulti else{continue}
+            // Existing attachments only. Sending an alert never starts a BLE
+            // connection, changes ownership, or refreshes a voice lease.
+            _=agentMulti ? sendOnAvailableLinks(entry.body):send(entry.body)
+            agentPending[id]=(entry.body,entry.expires,now,entry.tries+1)
+        }
+    }
+    func readComputers() {work.async {
+        guard self.authenticated,self.computerManagement,!self.active else {
+            DispatchQueue.main.async{self.onComputers?(self.computers,self.computerRevision,"请先结束语音，并将设备切到本机")};return
+        }
+        self.request("computers.get",extra:[:])
+    }}
+    func changeComputer(_ row:PairedComputer,revision:String,remove:Bool=false) {work.async {
+        guard self.authenticated,self.computerManagement,!self.active else {
+            DispatchQueue.main.async{self.onComputers?(self.computers,self.computerRevision,"请先结束语音，并将设备切到本机")};return
+        }
+        if !remove && !PairedComputer.validName(row.name) {DispatchQueue.main.async{self.onComputers?(self.computers,self.computerRevision,"名称不能为空，最多 48 字节")};return}
+        self.request(remove ? "computers.remove":"computers.set",extra:["target":row.id,"revision":revision,
+                     "name":row.name,"label":PairedComputer.label(row.name),"alerts":row.alerts])
+    }}
     private func tick() {
         guard !powerSuspended else { return }
+        let monotonic=ProcessInfo.processInfo.systemUptime
+        computerSwitch.tick(now:monotonic)
+        if switchResultUntil>0 && monotonic>=switchResultUntil {emitSwitchResult("暂未完成切换，请重试")}
+        if fastSwitchUntil>0 && monotonic>=fastSwitchUntil && !computerSwitch.requesting {
+            fastSwitchUntil=0;connectIntent=false
+        }
 #if VIBE_VOICE_BENCH
         if let run=benchRun {
             let wifi=Date().timeIntervalSince(wifiLastSeen)<3,ble=Date().timeIntervalSince(bleLastSeen)<3
@@ -409,6 +505,12 @@ final class Engine {
         }
 #endif
         probeAudio()
+        if powerHistory != nil,powerSamples.due(now:monotonic,
+            connected:authenticated && !paused && state.powerAvailable,
+            busy:active || inputCommands.pendingCount>0 || computerSwitch.requesting || computerSwitch.yielding ||
+                 pending.values.contains(where:{$0.kind.hasPrefix("power.")})) {
+            request("power.get",extra:[:],kind:"power.sample")
+        }
         let now=Date()
         // Fresh connectable advertisements drive automatic BLE attachment via
         // onFound. Do not repeatedly connect to a radio that stopped advertising.
@@ -419,7 +521,7 @@ final class Engine {
             else if now.timeIntervalSince(lastRequest)>1.5 { sendConnectionRequest() }
         }
         if authenticated && now.timeIntervalSince(lastSeen)>peerTimeout { disconnect("设备已断开，未保存的修改已保留");connectionMessage="正在重新连接…" }
-        if now.timeIntervalSince(lastDiscovery)>(authenticated ? 10 : 2) {
+        if now.timeIntervalSince(lastDiscovery)>((authenticated || (waitingForOwner && agentMulti)) ? 10 : 2) {
             beacon(broadcast:true);lastDiscovery=now
         }
         let readiness="\(audioAvailable)/\(self.inputPermitted)/\(TimeZone.current.secondsFromGMT())"
@@ -428,20 +530,29 @@ final class Engine {
             if !paused && peer != nil && !token.isEmpty { beacon(broadcast:false) };lastBeacon=now
         }
         for (id,entry) in pending where now.timeIntervalSince(entry.at)>(entry.kind=="pair" && transport == .bluetooth ? 5 : 1.2) {
-            if entry.tries>=(entry.kind=="pair" && transport == .bluetooth ? 18 : 4) { pending.removeValue(forKey:id);if entry.kind=="pair" { cancelConnectionRequest();paused=true;connectionMessage="连接未完成，请重试" };if entry.kind.hasPrefix("power.") { state.powerLoading=false;state.powerError="读取超时，请重试；下方保留上次读取结果。" } else if entry.kind.hasPrefix("radio.") { cancelRadio("电台同步超时，原列表已保留，请重新读取") } else if entry.kind=="weather.cache" { nextWeather=now.addingTimeInterval(60) } else { DispatchQueue.main.async { self.onResult?(false,"设备没有响应，请检查连接后重试") } } }
+            if entry.tries>=(entry.kind=="pair" && transport == .bluetooth ? 18 : 4) {
+                pending.removeValue(forKey:id)
+                if entry.kind=="pair" {cancelConnectionRequest();paused=true;connectionMessage="连接未完成，请重试"}
+                if entry.kind.hasPrefix("computers.") {
+                    DispatchQueue.main.async{self.onComputers?(self.computers,self.computerRevision,"读取或保存超时，请刷新后重试")}
+                } else if entry.kind.hasPrefix("power.") {
+                    if entry.kind != "power.sample" {
+                        state.powerLoading=false;state.powerError="读取超时，请重试；下方保留上次读取结果。"
+                    }
+                } else if entry.kind.hasPrefix("radio.") {cancelRadio("电台同步超时，原列表已保留，请重新读取")}
+                else if entry.kind=="weather.cache" {nextWeather=now.addingTimeInterval(60)}
+                else {DispatchQueue.main.async {self.onResult?(false,"设备没有响应，请检查连接后重试")}}
+            }
             else {
                 // Small Wi-Fi heartbeats can remain fresh while a larger
                 // diagnostic response is lost. Retry this read over both
                 // authenticated paths, retaining the same correlation ID.
-                if entry.kind=="power.get" { sendOnAvailableLinks(entry.body) }
+                if entry.kind=="power.get" || entry.kind=="power.sample" { sendOnAvailableLinks(entry.body) }
                 else { send(entry.body) }
                 pending[id]=(entry.body,entry.tries+1,now,entry.kind)
             }
         }
-        for (id,entry) in agentPending where now.timeIntervalSince(entry.at)>0.8 {
-            if now>entry.expires || entry.tries>=4 { agentPending.removeValue(forKey:id);DispatchQueue.main.async{self.onAgentResult?("设备未确认提醒，请检查连接")} }
-            else { send(entry.body);agentPending[id]=(entry.body,entry.expires,now,entry.tries+1) }
-        }
+        flushAgentNotifications()
         refreshWeather();flushQuotas();publish()
     }
     private func receive() {
@@ -461,13 +572,34 @@ final class Engine {
     private func processPacket(_ data:Data,from:sockaddr_in,viaBLE:Bool) {
         guard !powerSuspended else {return}
         guard let packet=Packet.parse(data) else { return }
+        if case .event(let body)=packet,body["event"] as? String=="agent.reply" {
+            guard !paused,!token.isEmpty,viaBLE || discovery.devices[device].map({LANSocket.sameEndpoint($0.endpoint,from)})==true,
+                  let id=body["id"] as? String,agentPending.removeValue(forKey:id) != nil else{return}
+            let ok=body["ok"] as? Bool==true
+            DispatchQueue.main.async{self.onAgentResult?(ok ? "设备已接收提醒":body["state"] as? String=="disabled" ? "这台电脑的提醒已在设备上关闭":"设备未接受提醒")}
+            return
+        }
+        if case .event(let body)=packet,let event=body["event"] as? String,
+           event=="connection.yield" || event=="connection.resume" {
+            guard !paused,ownerEpoch>0,
+                  viaBLE || discovery.devices[device].map({LANSocket.sameEndpoint($0.endpoint,from)})==true else{return}
+            if authenticated || computerSwitch.yielding {
+                _=computerSwitch.control(body,boot:ownerBoot,owner:ownerEpoch,
+                    canYield:authenticated && !active && inputCommands.pendingCount==0 && pending.values.allSatisfy{$0.kind=="power.sample"},
+                    now:ProcessInfo.processInfo.systemUptime)
+            }
+            return
+        }
         if case .event(let body)=packet,body["event"] as? String=="connection.reply" {
-            guard !connectionRequest.isEmpty,body["request"] as? String==connectionRequest,!paused else { return }
+            guard !paused else{return}
             if !viaBLE { guard let found=discovery.devices[device],LANSocket.sameEndpoint(found.endpoint,from) else { return } }
+            if computerSwitch.reply(body) {publish();return}
+            guard !connectionRequest.isEmpty,body["request"] as? String==connectionRequest else{return}
             switch body["state"] as? String {
             case "pending":
                 if !requestDelivered { requestStarted=Date();requestDelivered=true }
                 connectionMessage="请在设备上按上键确认"
+                if switchResultUntil>0 {emitSwitchResult("请在设备上确认这台电脑")}
             case "accepted":
                 peer=from;transport=viaBLE ? .bluetooth : .wifi
                 if !pending.values.contains(where:{$0.kind=="pair"}) {
@@ -483,14 +615,25 @@ final class Engine {
         }
         if case .event(let body)=packet,let found=(viaBLE ? discovery.acceptBLE(body,id:device) : discovery.accept(body,from:from)) {
             guard !paused,found.id==device else { return }
+            let advertisedOwner=VoiceControl.unsigned(body["owner"]) ?? 0
+            let advertisedBoot=VoiceControl.unsigned(body["boot"]) ?? 0
+            if computerSwitch.yielding {
+                guard body["authChecked"] as? Bool==true else{return}
+                if computerSwitch.ownerHello(authorized:body["authorized"] as? Bool==true,boot:advertisedBoot,owner:advertisedOwner) {return}
+            }
             if !token.isEmpty,body["authChecked"] as? Bool==true,body["authorized"] as? Bool==false {
                 if body["trusted"] as? Bool==true {
-                    if connectIntent {beginConnectionRequest(retainCredential:true)}
+                    if connectIntent {
+                        if fastSwitchUntil>ProcessInfo.processInfo.systemUptime && body["computerSwitch"] as? Int==1 && advertisedOwner>0 {
+                            computerSwitch.begin(boot:advertisedBoot,owner:advertisedOwner,name:ComputerIdentity.displayName,now:ProcessInfo.processInfo.systemUptime)
+                        } else {beginConnectionRequest(retainCredential:true)}
+                    }
                     else {
                         let message="设备正在其他电脑上使用，空闲后自动连接"
-                        if !waitingForOwner {disconnect(message)}
-                        waitingForOwner=true;connectionMessage=message
-                        bluetooth?.waitForOwner(device)
+                        let multi=body["agentMulti"] as? Int==1
+                        if !waitingForOwner {disconnect(message,preserveAlerts:multi)}
+                        agentMulti=multi;waitingForOwner=true;connectionMessage=message
+                        if multi {bluetooth?.setNotificationOnly(true)} else {bluetooth?.waitForOwner(device)}
                     }
                 } else if connectIntent { beginConnectionRequest() }
                 else {
@@ -513,12 +656,17 @@ final class Engine {
             weatherCapable=body["weatherCache"] as? Int==1;agentCapable=body["agentNotify"] as? Int==1;slowHeartbeat=body["idleHeartbeat"] as? Int==30
             state.powerAvailable=body["powerDiagnostics"] as? Int==1
             if reconnect { recentEvents=[];settingsRevision=nil }
-            bootID=body["boot"] as? Int
+            bootID=body["boot"] as? Int;ownerEpoch=advertisedOwner;ownerBoot=advertisedBoot
+            computerSwitch.acquired();fastSwitchUntil=0
             let scope="\(device)/\(bootID ?? -1)"
             if voiceEventScope != scope {voiceEventScope=scope;voice.resetScope();inputCommands.resetScope()}
             inputCommands.strict=body["inputCommands"] as? Int==1
             if let uptime=body["uptimeMs"] as? Double {inputCommands.observe(milliseconds:uptime,now:ProcessInfo.processInfo.systemUptime)}
+            agentMulti=body["agentMulti"] as? Int==1;computerManagement=body["computers"] as? Int==1
+            bluetooth?.setNotificationOnly(false)
             authenticated=true;waitingForOwner=false;connectIntent=false;lastSeen=Date();connectionMessage=""
+            if switchResultUntil>0 {emitSwitchResult("Vibe伴侣已切换")}
+            state.connectionNotice="";noticeUntil=0
             if viaBLE { bleLastSeen=Date() } else { wifiLastSeen=Date() }
             updateTransport();state.address=transport.title
             let revision=(body["settingsRevision"] as? NSNumber)?.uint32Value
@@ -558,10 +706,6 @@ final class Engine {
         case "fixture.reply":benchRun?.reply(body)
 #endif
         case "quota.reply":quotaAcceptanceReply?(body) // No front-end error state.
-        case "agent.reply":
-            guard let id=body["id"] as? String,agentPending.removeValue(forKey:id) != nil else { return }
-            let ok=body["ok"] as? Bool==true
-            DispatchQueue.main.async{self.onAgentResult?(ok ? "设备已接收提醒" : "设备未接受提醒")}
         case "weather.reply":
             guard let id=body["id"] as? String,let entry=pending[id],entry.kind=="weather.cache" else{return}
             pending.removeValue(forKey:id)
@@ -632,6 +776,11 @@ final class Engine {
             guard let id=body["id"] as? String,let entry=pending[id],entry.kind.hasPrefix("power.") else { return }
             pending.removeValue(forKey:id);state.powerLoading=false
             state.powerSnapshot=PowerSnapshot(body);state.powerError=""
+            powerSamples.observed(now:ProcessInfo.processInfo.systemUptime)
+            if let history=powerHistory,let snapshot=state.powerSnapshot,
+               let record=PowerHistoryRecord.make(snapshot,device:device,boot:bootID,transport:transport.rawValue) {
+                history.append(record)
+            }
         case "config.reply":
             guard let id=body["id"] as? String,let entry=pending.removeValue(forKey:id) else { return }
             let ok=body["ok"] as? Bool ?? false
@@ -651,8 +800,26 @@ final class Engine {
                 DispatchQueue.main.async { self.onResult?(true,"已解除配对") };return
             }
             if ok { receiveSettings(body) }
+            if ok,entry.kind=="config.get",computerManagement {request("computers.get",extra:[:])}
             if ok,(entry.kind=="config.get" || entry.kind=="pair"),radioTransfer==nil,(body["settings"] as? [String:Any])?["radio_list_version"] as? Int==1 { beginRadioRead() }
             if entry.kind != "config.get" { DispatchQueue.main.async { self.onResult?(ok,ok ? "已保存到设备" : (body["error"] as? String ?? "设备拒绝了这次操作")) } }
+        case "computers.reply":
+            guard let id=body["id"] as? String,let entry=pending[id],entry.kind.hasPrefix("computers.") else{return}
+            let ok=body["ok"] as? Bool==true,message=body["error"] as? String ?? ""
+            if !ok {
+                pending.removeValue(forKey:id)
+                DispatchQueue.main.async{self.onComputers?(self.computers,self.computerRevision,message)};return
+            }
+            guard let (rows,revision)=PairedComputer.parse(body) else{return}
+            pending.removeValue(forKey:id);computers=rows;computerRevision=revision
+            if ok,entry.kind=="computers.get",let own=rows.first(where:{$0.id==clientID}),own.name.isEmpty,!active {
+                let name=PairedComputer.localName()
+                request("computers.identify",extra:["target":clientID,"revision":revision,"name":name,"label":PairedComputer.label(name)]);return
+            }
+            DispatchQueue.main.async{self.onComputers?(rows,revision,ok ? "":message)}
+            if ok,!rows.contains(where:{$0.id==clientID}) {
+                PairingStore.remove(device);token="";paused=true;disconnect("已解除这台电脑的配对")
+            }
         case "config.changed":
             if !token.isEmpty { receiveSettings(body) }
         default: break
@@ -766,10 +933,10 @@ final class Engine {
         }
         voiceTimer=timer;timer.resume()
     }
-    private func request(_ type:String,extra:[String:Any]) {
+    private func request(_ type:String,extra:[String:Any],kind:String?=nil) {
         let id=UUID().uuidString
         var body=extra;body["type"]=type;body["id"]=id;body["device"]=device;body["client"]=clientID;body["token"]=type=="pair" ? candidateToken : token
-        pending[id]=(body,1,Date(),type);send(body)
+        pending[id]=(body,1,Date(),kind ?? type);send(body)
     }
     func save(_ prefs:DeviceSettings,changes:[String:Any]) { work.async {
         guard self.authenticated,prefs.validForSave,!self.token.isEmpty else {
@@ -781,6 +948,9 @@ final class Engine {
     func readPower(reset:Bool=false) {
         work.async {
             guard self.authenticated,self.peer != nil,!self.token.isEmpty,self.state.powerAvailable,!self.state.powerLoading else { return }
+            // A manual read/reset supersedes the background read. Its late
+            // reply must not replace the user's new measurement window.
+            self.pending=self.pending.filter{$0.value.kind != "power.sample"}
             self.state.powerLoading=true;self.state.powerError="";self.request(reset ? "power.reset" : "power.get",extra:[:]);self.publish()
         }
     }
@@ -810,19 +980,121 @@ final class Engine {
         _=try Shortcut.resolve(spec);UserDefaults.standard.set(spec,forKey:"shortcut")
         work.async { self.voice.cancel(reason:"shortcut-changed");self.inputCommands.cancel(now:ProcessInfo.processInfo.systemUptime);self.shortcut=spec }
     }
-    private func disconnect(_ message:String) {
+    private func switchNotice(_ message:String) {
+        if switchResultUntil>0 {emitSwitchResult(message)}
+        state.connectionNotice=message;noticeUntil=ProcessInfo.processInfo.systemUptime+6;publish()
+    }
+    private func emitSwitchResult(_ message:String) {
+        switchResultUntil=0
+        DispatchQueue.main.async { [weak self] in self?.onSwitchResult?(message) }
+    }
+    private func makeComputerSwitch()->ComputerSwitch {
+        let value=ComputerSwitch()
+        value.send={ [weak self] body in
+            guard let self,!self.powerSuspended,!self.paused,!self.token.isEmpty else{return}
+            var packet=body;packet["token"]=self.token;_=self.sendOnAvailableLinks(packet)
+        }
+        value.onYield={ [weak self] in
+            guard let self else{return}
+            self.disconnect("设备正在切换电脑",preserveAlerts:true);self.waitingForOwner=true;self.publish()
+        }
+        value.onResume={ [weak self] in
+            guard let self else{return};self.lastBeacon = .distantPast;self.connectionMessage="";self.publish()
+        }
+        value.onSwitched={ [weak self] in
+            guard let self else{return};self.fastSwitchUntil=0;self.connectIntent=false;self.waitingForOwner=false
+            self.connectionMessage="";self.beacon(broadcast:false);self.publish()
+        }
+        value.onApprovalRequired={ [weak self] in
+            guard let self else{return};self.fastSwitchUntil=0;self.beginConnectionRequest(retainCredential:true);self.publish()
+        }
+        value.onNotice={ [weak self] message in
+            guard let self else{return};self.fastSwitchUntil=0;self.connectIntent=false;self.switchNotice(message)
+        }
+        return value
+    }
+    private func disconnect(_ message:String,preserveAlerts:Bool=false) {
         waitingForOwner=false
         transportPolicy.reset()
         stopWeather();weatherLocation=nil;stopRadioPlayback()
         authenticated=false;pairing=false;connectionMessage="";slowHeartbeat=false;wifiLastSeen = .distantPast;bleLastSeen = .distantPast;state.powerAvailable=false;state.powerLoading=false
-        agentPending.removeAll();agentCapable=false;quotaCapable=false;quotaSent.removeAll();
+        powerSamples.disconnected()
+        if !preserveAlerts {agentPending.removeAll();agentMulti=false}
+        agentCapable=false;computerManagement=false;quotaCapable=false;quotaSent.removeAll();
         cancelRadio(message)
         let interrupted = !pending.isEmpty
+        if pending.values.contains(where:{$0.kind.hasPrefix("computers.")}) {
+            let rows=computers,revision=computerRevision
+            DispatchQueue.main.async{self.onComputers?(rows,revision,"连接已断开，请重连后刷新")}
+        }
         pending.removeAll();peer=nil;state.address="";lastSeen = .distantPast;lastBeacon = .distantPast
         settingsRevision=nil;bootID=nil;recentEvents.removeAll()
         voice.cancel(reason:"disconnected");inputCommands.cancel(now:ProcessInfo.processInfo.systemUptime)
         voiceTimer?.cancel();voiceTimer=nil
         if interrupted { DispatchQueue.main.async { self.onResult?(false,message) } }
+    }
+    static func testMultiComputerNotifications(_ check:(Bool,String)->Void) {
+        let value=Engine(preview:true,keyboard:Shortcut(permissionCheck:{true},eventSink:{_,_,_ in}))
+        value.work.sync {
+            value.clientID="11111111-1111-1111-1111-111111111111";value.device="aabbccddeeff";value.token=String(repeating:"a",count:64)
+            value.agentMulti=true;value.authenticated=false;value.waitingForOwner=true
+            var endpoint=sockaddr_in();endpoint.sin_family=sa_family_t(AF_INET);endpoint.sin_port=UInt16(33333).bigEndian;endpoint.sin_addr.s_addr=inet_addr("192.168.1.20")
+            _=value.discovery.accept(["event":"device.hello","device":value.device,"paired":true],from:endpoint)
+            let id=UUID().uuidString.lowercased();value.agentPending[id]=(["type":"agent.notify","id":id],Date().addingTimeInterval(120),.distantPast,0)
+            let packet=Data([2])+(try! JSONSerialization.data(withJSONObject:["event":"agent.reply","id":id,"ok":true]))
+            var foreign=endpoint;foreign.sin_addr.s_addr=inet_addr("192.168.1.21")
+            value.processPacket(packet,from:foreign,viaBLE:false);check(value.agentPending[id] != nil,"foreign acknowledgement cannot consume a pending alert")
+            value.processPacket(packet,from:endpoint,viaBLE:false)
+            check(value.agentPending.isEmpty && !value.authenticated && value.waitingForOwner,"standby acknowledgement never acquires input ownership")
+            value.agentPending[id]=([:],Date().addingTimeInterval(-1),.distantPast,0);value.flushAgentNotifications()
+            check(value.agentPending.isEmpty,"expired standby alerts are discarded without reconnecting")
+            value.paused=true
+            value.agentPending[id]=([:],Date().addingTimeInterval(-1),.distantPast,0);value.flushAgentNotifications()
+            check(value.agentPending.isEmpty,"expired alerts never occupy queue slots while delivery is suspended")
+            value.paused=false
+            value.agentPending[id]=([:],Date().addingTimeInterval(120),.distantPast,0)
+            value.disconnect("yield",preserveAlerts:true);check(value.agentPending[id] != nil,"input handover retains bounded pending alerts")
+            value.disconnect("manual");check(value.agentPending.isEmpty && !value.agentMulti,"manual disconnect clears notification authority")
+        }
+    }
+    static func testPowerSampling(_ check:(Bool,String)->Void) {
+        let directory=FileManager.default.temporaryDirectory.appendingPathComponent("vibe-power-engine-"+UUID().uuidString,isDirectory:true)
+        defer {try? FileManager.default.removeItem(at:directory)}
+        let engine=Engine(preview:true)
+        engine.work.sync {
+            engine.device="aabbccddeeff";engine.bootID=123;engine.token=String(repeating:"a",count:64)
+            engine.authenticated=true;engine.running=true;engine.peer=Self.bleEndpoint
+            engine.state.powerAvailable=true;engine.audioProbeBusy=true;engine.lastSeen=Date()
+            engine.powerHistory=PowerHistoryStore(directory:directory)
+            _=engine.powerSamples.due(now:ProcessInfo.processInfo.systemUptime-10,connected:true,busy:false)
+            engine.tick()
+            let request=engine.pending.first!
+            check(request.value.kind=="power.sample" && request.value.body["type"] as? String=="power.get","automatic collection uses read-only power.get")
+            check(!engine.state.powerLoading,"background collection does not take over the manual UI")
+            engine.tick();check(engine.pending.count==1,"pending sample cannot create duplicate polling")
+            engine.handle(["event":"power.reply","id":request.key,"battery":89,"voice_ms":800,"uptime_ms":5000])
+            check(engine.pending.isEmpty && engine.state.powerSnapshot?.voiceMS==800,"correlated power reply updates the live snapshot once")
+        }
+        let file=directory.appendingPathComponent("current.jsonl"),deadline=Date().addingTimeInterval(3)
+        while Date()<deadline {
+            if let data=try? Data(contentsOf:file),data.last==10 {break}
+            Thread.sleep(forTimeInterval:0.005)
+        }
+        let saved=try! Data(contentsOf:file)
+        let record=try! JSONSerialization.jsonObject(with:saved) as! [String:Any]
+        check(record["battery"] as? Int==89 && record["boot"] as? Int==123,"production reply routing durably records device and boot measurements")
+        engine.work.sync {engine.pending["late-background"]=([:],1,Date(),"power.sample")}
+        engine.readPower(reset:true)
+        engine.work.sync {
+            check(engine.pending.values.contains{$0.kind=="power.reset"} && engine.pending["late-background"]==nil,"manual reset supersedes an in-flight background sample")
+            engine.handle(["event":"power.reply","id":"late-background","battery":1])
+            check(engine.state.powerSnapshot?.battery==89,"late superseded sample cannot overwrite the manual measurement window")
+            engine.pending.removeAll();engine.state.powerLoading=false;engine.state.powerError="previous manual read error"
+            engine.pending["sample-timeout"]=([:],4,Date().addingTimeInterval(-10),"power.sample")
+            engine.tick()
+            check(engine.pending.isEmpty && engine.state.powerError=="previous manual read error","automatic timeout stays silent and retains the last snapshot")
+            engine.disconnect("power test complete")
+        }
     }
     static func testVoiceMerge(_ check:(Bool,String)->Void) {
         VoiceSessionTests.run(check)
@@ -855,7 +1127,62 @@ final class Engine {
             engine.disconnect("test complete")
         }
     }
+    private static func testComputerSwitch(_ check:(Bool,String)->Void) {
+        var keys:[UInt16]=[]
+        let keyboard=Shortcut(permissionCheck:{true},eventSink:{code,down,_ in if down {keys.append(code)}})
+        let owner=Engine(preview:true,keyboard:keyboard,output:TestVoiceOutput())
+        let target=Engine(preview:true)
+        var switchResults:[String]=[]
+        target.onSwitchResult={switchResults.append($0)}
+        let id="aabbccddeeff",request=UUID().uuidString.lowercased()
+        var lan=Self.bleEndpoint;lan.sin_addr.s_addr=inet_addr("192.0.2.20")
+        var hello:[String:Any]=["event":"device.hello","device":id,"paired":true,"authorized":true,"trusted":true,
+            "authChecked":true,"computerSwitch":1,"boot":7,"owner":12]
+        func feed(_ engine:Engine,_ body:[String:Any]) {
+            var bytes=Data([2]);bytes.append(try! JSONSerialization.data(withJSONObject:body))
+            engine.processPacket(bytes,from:lan,viaBLE:false)
+        }
+        owner.device=id;owner.token=String(repeating:"a",count:64);owner.running=true
+        feed(owner,hello)
+        let yield:[String:Any]=["event":"connection.yield","request":request,"target":UUID().uuidString.lowercased(),"boot":7,"owner":12]
+        feed(owner,yield)
+        check(owner.authenticated && !owner.computerSwitch.yielding,"pending settings prevent Engine input handover")
+        owner.pending.removeAll()
+        owner.pending["power-background"]=([:],1,Date(),"power.sample")
+        feed(owner,yield)
+        check(!owner.authenticated && owner.computerSwitch.yielding && !owner.active && owner.pending.isEmpty,"background power reads cannot block input handover or survive it")
+        var publicHello=hello;publicHello["authChecked"]=false;publicHello["authorized"]=false
+        feed(owner,publicHello);feed(owner,hello)
+        check(owner.computerSwitch.yielding && !owner.authenticated,"public metadata and old authorized replies cannot reopen input during handover")
+        var resume=yield;resume["event"]="connection.resume";feed(owner,resume);feed(owner,hello)
+        check(owner.authenticated && !owner.computerSwitch.yielding,"aborted handover restores the old Engine session")
+        owner.pending.removeAll();feed(owner,yield)
+        var occupied=hello;occupied["authorized"]=false;occupied["owner"]=13
+        feed(owner,occupied)
+        check(owner.waitingForOwner && !owner.authenticated && !owner.computerSwitch.yielding,"committed handover leaves the old Engine in standby")
+        target.device=id;target.token=String(repeating:"b",count:64);target.running=true
+        feed(target,occupied)
+        check(target.waitingForOwner && !target.computerSwitch.requesting,"background standby never requests takeover")
+        var sent:[[String:Any]]=[];target.computerSwitch.send={sent.append($0)}
+        target.connectIntent=true;target.fastSwitchUntil=ProcessInfo.processInfo.systemUptime+8
+        target.switchResultUntil=ProcessInfo.processInfo.systemUptime+15
+        feed(target,occupied)
+        check(target.computerSwitch.requesting && target.connectionRequest.isEmpty,"explicit trusted switch uses quick handover instead of physical pairing")
+        let identity=sent.last!["request"]!
+        feed(target,["event":"connection.reply","request":identity,"state":"switched"])
+        RunLoop.current.run(until:Date().addingTimeInterval(0.01))
+        check(switchResults.isEmpty,"commit acknowledgement alone cannot show a successful-input toast")
+        hello["owner"]=14;feed(target,hello)
+        RunLoop.current.run(until:Date().addingTimeInterval(0.01))
+        check(switchResults==["Vibe伴侣已切换"],"confirmed explicit switch emits one lightweight success result")
+        feed(target,hello);RunLoop.current.run(until:Date().addingTimeInterval(0.01))
+        check(switchResults.count==1,"background heartbeats cannot repeat the switch toast")
+        check(target.authenticated && !target.computerSwitch.requesting && !target.waitingForOwner,"new authorized Engine becomes ready after handover")
+        check(keys.isEmpty,"no handover message synthesizes voice keys or Enter")
+        owner.disconnect("test complete");target.disconnect("test complete")
+    }
     static func testConnections(_ check:(Bool,String)->Void) {
+        testComputerSwitch(check)
         let engine=Engine(preview:true)
         engine.clientID="11111111-1111-1111-1111-111111111111";engine.device="aabbccddeeff"
         engine.setBluetoothPairingRepair("112233445566",required:true)
@@ -1135,6 +1462,8 @@ final class Engine {
         else {work.sync {stopNow()}}
     }
     private func stopNow(completion:(()->Void)?=nil) {
+        switchResultUntil=0
+        computerSwitch.reset();fastSwitchUntil=0
 #if VIBE_VOICE_BENCH
         benchRun?.cancel()
 #endif

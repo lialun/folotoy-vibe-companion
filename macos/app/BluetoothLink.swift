@@ -13,6 +13,19 @@ final class BluetoothLink:NSObject,CBCentralManagerDelegate,CBPeripheralDelegate
     private var pacing=BLEWritePacing(),writeWake:DispatchSourceTimer?
     var radioWithoutResponse:Bool {rx?.properties.contains(.writeWithoutResponse) ?? false}
     var queuedWrites:Int {frames.count}
+    var availabilityMessage:String {
+        switch central.state {
+        case .poweredOff:return "电脑蓝牙已关闭，可开启蓝牙或使用同一 Wi-Fi。"
+        case .unauthorized:return "请在系统设置中允许 Vibe 伴侣使用蓝牙。"
+        case .unsupported:return "这台电脑不支持蓝牙连接，可使用同一 Wi-Fi。"
+        default:return ""
+        }
+    }
+    private var notificationOnly=false
+    func setNotificationOnly(_ value:Bool) {
+        guard notificationOnly != value else{return};notificationOnly=value
+        if !value,isActive {lastReceived=Date();watchSilence(generation)}
+    }
     private var notificationReady=false,lastReceived=Date.distantPast
     private var enabled=true
     private var retries:[String:BLEConnectionRetry]=[:]
@@ -66,7 +79,7 @@ final class BluetoothLink:NSObject,CBCentralManagerDelegate,CBPeripheralDelegate
         generation+=1
         if let selected=selected { central.cancelPeripheralConnection(selected) }
         selected=nil;rx=nil;info=nil;decoder=BLEFrame()
-        notificationReady=false;lastReceived = .distantPast
+        notificationReady=false;notificationOnly=false;lastReceived = .distantPast
         resetWrites()
     }
     func waitForOwner(_ id:String) {
@@ -100,7 +113,7 @@ final class BluetoothLink:NSObject,CBCentralManagerDelegate,CBPeripheralDelegate
     }
     private func watchSilence(_ expected:Int) {
         queue.asyncAfter(deadline:.now()+1) { [weak self] in
-            guard let self=self,self.generation==expected,self.notificationReady else { return }
+            guard let self=self,self.generation==expected,self.notificationReady,!self.notificationOnly else { return }
             if Date().timeIntervalSince(self.lastReceived)>ConnectionTiming.bleSilenceTimeout {
                 self.failed("蓝牙连接无响应，稍后自动重试")
             } else { self.watchSilence(expected) }

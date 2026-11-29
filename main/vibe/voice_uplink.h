@@ -19,7 +19,9 @@ typedef struct {
 } vibe_voice_uplink_ports_t;
 
 int vibe_send_voice(const void *data,size_t len,uint32_t owner);
-unsigned vibe_voice_begin(uint64_t session,uint32_t owner,vibe_voice_mode_t mode,bool feedback);
+/* Capture may fill retained history during receiver preparation. Media remains
+ * gated until ready when the peer negotiated that handshake. */
+unsigned vibe_voice_begin(uint64_t session,uint32_t owner,vibe_voice_mode_t mode,bool feedback,bool require_ready);
 unsigned vibe_voice_links(uint32_t owner);
 void vibe_voice_end(uint64_t session,uint32_t owner);
 void vibe_voice_report(void);

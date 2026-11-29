@@ -61,15 +61,42 @@ controller at a time. After each computer's first approval, taking the device
 between home and work can reconnect it automatically. Another computer cannot
 automatically take over while the active computer's Wi-Fi or BLE session remains
 valid. A waiting desktop shows that the device is in use and reconnects once it
-becomes available. It releases its standby BLE connection and waits at least
-fifteen seconds before probing again, leaving a connection slot for handover.
+becomes available, with the handover entry retained. With multi-computer alerts,
+it keeps an existing BLE attachment for notifications without sending input
+heartbeats. Older firmware still releases the standby BLE slot and backs off
+before probing again.
 If both computers are nearby, the first authenticated idle-session claim wins;
 there is no location-based preference.
 
-Clicking **Connect** can still request an immediate switch. Device confirmation
-and successful persistence precede changing the active controller; other trusted
-computers keep their credentials. Denial, cancellation and expiry preserve the
-current session. **Disconnect** keeps authorization and pauses reconnection on
+For frequent switching, use **Switch to this computer** on the destination
+computer: click its menu bar item, use the connection card, or press the configurable
+global shortcut (default Control + Option + K). Keep the same shortcut
+on both computers and press it on the one you want to use. Switching does not
+activate the app or move the typing cursor. Each computer needs physical approval
+only on its first connection. Older firmware or active desktops fall back to the
+existing device-confirmation flow. Other trusted computers keep their credentials.
+
+Shortcut and menu-bar actions report their result in a small translucent label
+near the top of the pointer's display. It fades in over 120 ms, remains briefly,
+then fades out over 180 ms; the whole presentation lasts about 1.2 seconds.
+It never becomes the key/main window and ignores mouse events, so clicks pass
+through to the application underneath. Success appears only after an authorized
+device reply, once per explicit action; background reconnection stays quiet.
+The success message names Vibe Companion. Hover the question mark beside the
+switch-shortcut label for the two-computer explanation and first-approval requirement.
+
+A committed ownership change wakes a sleeping device and shows connection
+feedback for two seconds. The same wake path covers quick handover, first
+connection and trusted automatic continuation after the previous owner releases
+its session. Regular heartbeats, anonymous discovery and duplicate switch packets
+do not renew screen activity.
+
+A switch waits for the active computer to acknowledge that voice playback/draining,
+queued Enter and settings operations are idle. Recording, held device buttons and
+Wi-Fi setup reject the attempt with a short message; finish that operation and
+switch again. A silent or unavailable owner is not forcibly interrupted. A failed
+attempt retains the old controller. Radio playback is stopped on the old computer
+and resumes from the new one if playback is still requested by the device. **Disconnect** keeps authorization and pauses reconnection on
 that desktop. Desktop **Unpair** removes only that computer; the device's
 **Unpair** menu clears all trusted computers and explicitly names that scope in
 its confirmation. Both retain saved Wi-Fi and
@@ -90,6 +117,15 @@ Silent loss retains the existing lease of three negotiated heartbeat intervals
 (up to ninety seconds), so brief interference does not trigger a takeover.
 Refreshing discovery does not request a takeover; click the device's **Connect**
 action to request one deliberately.
+
+The connection headline describes the device/session rather than individual radio
+retries. Initial discovery is bounded to eight seconds, then an absent saved device
+shows a stable waiting-for-device state. Its saved row remains visible as offline.
+Discovery continues in the background and reconnects when the device returns.
+An available device, another active computer, sending a request, acknowledged
+physical confirmation, switching and an explicit manual disconnect have separate
+labels. Transient transport retries remain in diagnostics; Bluetooth off, denied
+permission and stale OS pairing keep actionable guidance beside the connection.
 
 ## Confirmation protocol and boundaries
 
@@ -125,6 +161,20 @@ These fields are evaluated only when `authChecked` is true; public BLE metadata
 does not describe a particular computer's trust. Standby business commands are
 rejected. A new owner clears old endpoints, readiness and computer quota data,
 and advances the command generation; device preferences and weather stay intact.
+
+Quick switching is negotiated with `computerSwitch: true`. An authenticated
+`connection.switch` contains a request UUID, device boot nonce and expected owner
+generation. The device reserves one request for 2.5 seconds and sends
+`connection.yield` to the active owner. Only a matching, authenticated ready reply
+from that owner's endpoint permits the final idle/trust recheck and commit.
+Refusal or timeout sends `connection.resume`; the desktop also bounds its yielded
+state to 3.5 seconds. The requester retries the same identity every 400 ms within
+a fixed six-second deadline. Repeated messages cannot extend it or transfer
+ownership twice. Boot/generation checks reject delayed requests after a later
+handover. Device input epochs discard whole gestures queued before or captured
+during the reservation, including a release arriving after the switch. No
+handover event synthesizes voice input or Enter. Public discovery and background
+standby never request quick switching.
 
 The device waits forty-five seconds for a button decision, followed by twenty
 seconds for credential commitment after acceptance. Client, request and digest
@@ -186,6 +236,32 @@ new writes cannot bypass the wait. A success resets backoff, while disconnect or
 service replacement invalidates old retries. Resource/queue exhaustion is not
 reported as a pairing failure. Logs retain error domain/code, per-link voice
 packet counts, stop reasons, pool availability, free heap and largest free block.
+
+## Automatic power history
+
+The desktop uses its existing work clock to request a diagnostic snapshot five
+seconds after connection, then every five minutes. Recording, voice draining,
+pending Enter and computer handover defer the request. Manual reads and resets
+supersede a background read; late replies are ignored. Sampling never resets
+counters, creates a keep-awake assertion, or resumes a sleeping computer.
+Background failures remain in logs and do not display connection errors.
+
+Accepted snapshots are written on a separate utility queue to
+`~/Library/Application Support/io.github.vibecompanion.mac/PowerHistory/`.
+`current.jsonl` and `previous.jsonl` are account-private and capped at 1 MiB each;
+the writer also bounds individual records and its pending queue. Measurements
+include receipt time, device/boot identity, uptime, battery, sleep, captured voice
+and radio runtime counters, heap and locks. Credentials, speech, station URLs
+and arbitrary protocol fields are excluded. This preserves recent evidence if
+the device loses power. Each computer records its own connected periods; merge
+histories when analyzing multi-computer use. Missing samples are not standby.
+
+Voice and radio counters originate on the device, so they continue across
+computer handover until a reboot or explicit statistics reset. Radio runtime
+includes stream setup; voice time counts captured audio, not transcription or
+recognized speech. Counter windows can overlap with screen and sleep totals.
+The device writes no diagnostic Flash history. Electrical current, fuel-gauge
+accuracy and long-term battery endurance still require physical measurement.
 
 ## Computer sleep
 

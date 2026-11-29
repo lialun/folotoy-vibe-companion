@@ -152,6 +152,15 @@ int main(void){
  assert(vibe_ble_voice_submit(1,6,body,sizeof(body),88,0)>0);
  assert(notifications==2 && voice_cursor.active && voice_cursor.offset==2*(mtu-3-VIBE_BLE_HEADER));
  uint8_t prefix_id=voice_cursor.message;
+ /* A standby computer ACK is best-effort and must neither wait on the
+  * streaming sender nor reset/advance its retained voice fragment. */
+ unsigned held_offset=voice_cursor.offset;clock_ms=0;contention=20;
+ assert(vibe_ble_try_control(1,body,20)<0 && requested==0 && clock_ms==0);
+ assert(voice_cursor.active && voice_cursor.offset==held_offset && voice_cursor.message==prefix_id);
+ contention=0;small_empty=true;
+ assert(vibe_ble_try_control(1,body,20)<0 && clock_ms==0);
+ assert(voice_cursor.active && voice_cursor.offset==held_offset && voice_cursor.message==prefix_id);
+ small_empty=false;clock_ms=1000;
  pressure=true;
  assert(vibe_ble_voice_submit(1,6,body,sizeof(body),88,0)==-1 && notifications==2);
  pressure=false; /* An existing prefix alone is not new credit progress. */

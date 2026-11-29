@@ -107,6 +107,7 @@ static void create_home(void) {
     voice_value=label(home,154,23,59,&lv_font_montserrat_14,MUTED);
     lv_obj_set_style_text_align(voice_value,LV_TEXT_ALIGN_RIGHT,0);
     voice_hint=label(home,52,32,161,&small,MUTED);
+    lv_obj_set_height(voice_hint,small.line_height);
     module_root=NULL;module_kind=-1;
     /* Keep the labels centred on the physical keys, not on thirds of the LCD. */
     const int y[]={6,111,248};const char *names[]={"语\n音","回\n车","专\n注"};
@@ -333,6 +334,19 @@ void vibe_ui_refresh(void) {
         const char *state="语音输入就绪",*hint="",*value="";
         if (m.recording) { state="正在输入";hint="松开上键，完成输入";snprintf(text,sizeof(text),"%02u:%02u",(unsigned)((now-m.recording_since_ms)/60000),(unsigned)((now-m.recording_since_ms)/1000%60));value=text; }
 
+        else if (s.switching) { state="正在切换电脑";hint="请稍候"; }
+        else if (now<s.switch_feedback_until) {
+            state="已连接电脑";
+            /* Connection names are bounded ASCII. Fit before LV_LABEL_LONG_DOT
+             * mutates its buffer, otherwise every poll reapplies the full name. */
+            snprintf(text,sizeof(text),"%s",s.notice);size_t length=strlen(text);lv_point_t extent;
+            lv_text_get_size(&extent,text,&small,-1,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+            while(extent.x>161 && length>3) {
+                text[--length]=0;memcpy(text+length-3,"...",3);
+                lv_text_get_size(&extent,text,&small,-1,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+            }
+            hint=text;
+        }
         else if (!s.paired) { state="连接电脑";hint="请在电脑点击连接"; }
         else if (!s.peer) { state="等待电脑";hint="请打开伴侣客户端"; }
         else if (!s.audio_ready || !s.hotkey_ready) { state="语音未就绪";hint="在客户端完成语音设置"; }

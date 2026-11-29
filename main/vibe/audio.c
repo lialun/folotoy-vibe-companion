@@ -66,6 +66,7 @@ static void alarm_play(int16_t *pcm) {
 static void process_audio(unsigned actions) {
     /* Join the optional weather worker before allocating/using audio resources. */
     vibe_weather_pause();
+    if(actions&V_START_AUDIO)actions&=~V_AGENT_ALERT;
     if (actions&(V_START_AUDIO|V_ALARM|V_AGENT_ALERT)) {
         if (actions&V_START_AUDIO) { set_busy(true); vibe_voice_capture(capture_pcm); }
         if (actions&(V_ALARM|V_AGENT_ALERT)) { set_busy(true); alarm_play(capture_pcm); }

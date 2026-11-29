@@ -79,6 +79,7 @@ static void capture(const char *directory,const char *name) {
     }
     fclose(f);
     unsigned previous=flushes; vibe_ui_refresh(); lv_refr_now(NULL);
+    if(flushes!=previous)fprintf(stderr,"Unexpected redraw in %s: %u -> %u\n",name,previous,flushes);
     assert(flushes==previous); /* Unchanged UI must not redraw at the 200ms poll rate. */
     lv_mem_monitor_t memory; lv_mem_monitor(&memory);
     printf("%s: LVGL used=%u/%u peak=%u bytes\n",name,(unsigned)(memory.total_size-memory.free_size),(unsigned)memory.total_size,(unsigned)memory.max_used);
@@ -134,6 +135,7 @@ static void popup_checks(const char *directory) {
         for (unsigned kind=0;kind<4;kind++) {
             char name[80];snprintf(name,sizeof(name),"%s-popup-%s-%u",theme?"light":"dark",contexts[context],kind);
             status.agent_alert.visible=true;status.agent_alert.active.agent=2;status.agent_alert.active.kind=kind;
+            strcpy(status.agent_alert.active.computer_name,kind%2 ? "Home Mac" : "Office MacBook Pro");
             LV_GLOBAL_DEFAULT()->tlsf_state.max_used=0;
             lv_obj_invalidate(lv_screen_active());
             capture(directory,name);
@@ -144,7 +146,7 @@ static void popup_checks(const char *directory) {
             if (after.max_used>largest_frame_peak) largest_frame_peak=after.max_used;
             unsigned changed=0;
             for (unsigned y=0;y<320;y++) for (unsigned x=0;x<240;x++) {
-                bool inside=x>=8 && x<=211 && y>=118 && y<=197;
+                bool inside=x>=8 && x<=211 && y>=99 && y<=197;
                 if (!inside) assert(pixels[y*240+x]==original[y*240+x]);
                 else if (pixels[y*240+x]!=original[y*240+x]) ++changed;
             }
@@ -163,6 +165,16 @@ static void popup_checks(const char *directory) {
     puts("Popup: all four events / both themes / eleven backgrounds, exact outside pixels, restoration and 2200 cycles: PASS");
 }
 static void connection_checks(const char *directory) {
+    for (unsigned theme=0;theme<2;theme++) {
+        vibe_model_init(&model,now);model.page=V_HOME;model.weather_page=4;
+        status.appearance.mode=theme?V_THEME_LIGHT:V_THEME_DARK;
+        status.switching=true;
+        char name[64];snprintf(name,sizeof(name),"switch-pending-%s",theme?"light":"dark");capture(directory,name);
+        status.switching=false;status.switch_feedback_until=now+2000;
+        memset(status.notice,'W',24);status.notice[24]=0;
+        snprintf(name,sizeof(name),"switch-complete-%s",theme?"light":"dark");capture(directory,name);
+        status.switch_feedback_until=0;status.notice[0]=0;
+    }
     for (unsigned theme=0;theme<2;theme++) for (unsigned context=0;context<3;context++) {
         vibe_model_init(&model,now);model.page=context==2?V_SETTINGS_PAGE:V_HOME;model.weather_page=context;
         model.weather_page=4;
@@ -474,7 +486,7 @@ int main(int argc,char **argv) {
     for (unsigned theme=0;theme<2;theme++) {
         model.weather_page=4;
         status.appearance.mode=theme?V_THEME_LIGHT:V_THEME_DARK;
-        vibe_agent_push(&status.agent_alert,theme+1,2,2,now,10000);
+        vibe_agent_push_from(&status.agent_alert,theme+1,2,2,NULL,1,"Office MacBook Pro",now,120000);
         vibe_agent_tick(&status.agent_alert,now,false);
         capture(argv[1],theme?"light-agent-alert":"dark-agent-alert");
         model.recording=true;capture(argv[1],theme?"light-agent-speaking":"dark-agent-speaking");model.recording=false;

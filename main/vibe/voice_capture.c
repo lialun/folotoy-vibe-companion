@@ -3,6 +3,7 @@
 #include "vibe.h"
 #include "adpcm.h"
 #include "bsp_audio.h"
+#include "power.h"
 #include "esp_random.h"
 #include "freertos/task.h"
 #include <stdio.h>
@@ -32,20 +33,6 @@ static bool prepare_input(int gain) {
     return ready;
 }
 
-static unsigned wait_for_ready(const char *start, uint64_t session, uint32_t owner,
-                               uint32_t request, uint64_t began) {
-    uint64_t deadline=vibe_now()+V_VOICE_READY_MS, resend=vibe_now()+V_VOICE_START_RETRY_MS;
-    while (!vibe_voice_uplink_is_ready(session,owner)) {
-        unsigned reason=state_reason(request,began,true,session,owner);
-        if (reason!=UINT32_MAX) return reason;
-        uint64_t now=vibe_now();
-        if (now>=deadline) return READY_TIMEOUT;
-        if (now>=resend) {vibe_send_json_owned(start,owner,V_DELIVERY_CRITICAL);resend=now+V_VOICE_START_RETRY_MS;}
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    return UINT32_MAX;
-}
-
 void vibe_voice_capture(int16_t *pcm) {
     /* Only copy capture inputs. The full application status contains weather,
      * UI and radio data that do not belong on this worker's small stack. */
@@ -70,7 +57,7 @@ void vibe_voice_capture(int16_t *pcm) {
 
     if (prepare_input(gain)) {
         vibe_voice_mode_t mode=!v2 ? V_VOICE_LEGACY:interleave ? V_VOICE_STREAM:V_VOICE_V2;
-        unsigned history=vibe_voice_begin(session,owner,mode,feedback);
+        unsigned history=vibe_voice_begin(session,owner,mode,feedback,handshake);
         if (history) {
             if (v2) snprintf(event,sizeof(event),
                 "{\"event\":\"voice.start\",\"audio\":\"ima_adpcm\",\"voiceVersion\":2,"
@@ -81,17 +68,31 @@ void vibe_voice_capture(int16_t *pcm) {
             else snprintf(event,sizeof(event),"{\"event\":\"voice.start\",\"audio\":\"ima_adpcm\"}");
             vibe_send_json_owned(event,owner,V_DELIVERY_CRITICAL);
             opened=true;
-            if (v2 && handshake) reason=wait_for_ready(event,session,owner,request,began);
-            else {vTaskDelay(pdMS_TO_TICKS(80));reason=UINT32_MAX;}
+            bool waiting=v2 && handshake;
+            uint64_t deadline=vibe_now()+V_VOICE_READY_MS,resend=vibe_now()+V_VOICE_START_RETRY_MS;
+            reason=UINT32_MAX;
+            if (!waiting) vTaskDelay(pdMS_TO_TICKS(80));
 
             adpcm_state_t codec;
             adpcm_state_reset(&codec);
             uint8_t packet[VIBE_VOICE_BODY];
             size_t header=VIBE_VOICE_HEADER;
             while (reason==UINT32_MAX) {
-                reason=state_reason(request,began,v2,session,owner);
-                if (reason!=UINT32_MAX) break;
+                unsigned intent=state_reason(request,began,v2,session,owner);
+                if (intent!=UINT32_MAX && intent!=RELEASED) {reason=intent;break;}
                 uint64_t now=vibe_now();
+                /* Drain the microphone while the computer prepares its input.
+                 * The uplink retains these blocks without transmitting early.
+                 * A short press still waits for ready before its end event. */
+                if (waiting) {
+                    if (vibe_voice_uplink_is_ready(session,owner)) waiting=false;
+                    else if (now>=deadline || (intent!=RELEASED && frames>=history)) {reason=READY_TIMEOUT;break;}
+                    else if (now>=resend) {vibe_send_json_owned(event,owner,V_DELIVERY_CRITICAL);resend=now+V_VOICE_START_RETRY_MS;}
+                }
+                if (intent==RELEASED) {
+                    if (waiting) {vTaskDelay(pdMS_TO_TICKS(10));continue;}
+                    reason=RELEASED;break;
+                }
                 if (previous_read && now-previous_read>capture_gap) capture_gap=(unsigned)(now-previous_read);
                 previous_read=now;
                 if (bsp_audio_read(pcm,ADPCM_BLOCK_SAMPLES*2)!=ESP_OK) {reason=SOURCE_ERROR;break;}
@@ -132,6 +133,7 @@ void vibe_voice_capture(int16_t *pcm) {
             if (n>0 && (size_t)n<sizeof(event)) vibe_send_json_owned(event,owner,V_DELIVERY_BOTH);
         } else vibe_send_json_owned("{\"event\":\"voice.end\"}",owner,V_DELIVERY_CRITICAL);
     }
+    vibe_power_voice(began,(uint64_t)frames*ADPCM_BLOCK_SAMPLES*1000/16000);
     if (failed) {
         vibe_msg_t message={.type=V_MSG_AUDIO_FAIL,.link_generation=request};
         xQueueSend(v_queue,&message,0);

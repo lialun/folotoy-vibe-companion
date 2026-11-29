@@ -12,10 +12,28 @@ final class AppModel: ObservableObject {
     @Published var code=""
     @Published var result=""
     @Published var saving=false
+    @Published var computers:[PairedComputer]=[]
+    @Published var computerRevision=""
+    @Published var computerMessage=""
+    @Published var computersLoading=false
+    func refreshComputers() {guard state.computerManagement else{return};computersLoading=true;computerMessage="";engine.readComputers()}
+    func changeComputer(_ row:PairedComputer,remove:Bool=false) {computersLoading=true;computerMessage="";engine.changeComputer(row,revision:computerRevision,remove:remove)}
     @Published var loaded=false
     @Published var permissionChecking=false
     var onPermissionRequested:(()->Void)?
     var onConnectionRequested:(()->Void)?
+    var onStateChanged:((ConnectionState)->Void)?
+    var onSwitchResult:((String)->Void)?
+    var configureSwitchShortcut:((ComputerSwitchBinding)->Bool)?
+    var onShortcutRecording:((Bool)->Void)?
+    @Published var switchShortcut=UserDefaults.standard.string(forKey:"computerSwitchShortcut") ?? ComputerSwitchBinding.defaultSpec
+    @Published var switchShortcutError=""
+    func switchToThisComputer() {onConnectionRequested?();engine.switchToThisComputer()}
+    func saveSwitchShortcut(_ spec:String)->Bool {
+        guard !preview,let binding=ComputerSwitchBinding.parse(spec),!binding.conflicts(with:shortcut) else{return false}
+        if let configureSwitchShortcut,!configureSwitchShortcut(binding) {return false}
+        switchShortcut=binding.spec;UserDefaults.standard.set(binding.spec,forKey:"computerSwitchShortcut");return true
+    }
     private var confirmedSettings:DeviceSettings?
     private var requestedDevice:String?
     @Published var shortcut=UserDefaults.standard.string(forKey:"shortcut") ?? "ctrl+option+v"
@@ -77,7 +95,7 @@ final class AppModel: ObservableObject {
             } catch { agents.message="通知组件更新失败："+error.localizedDescription }
         }
         if preview {
-            state=ConnectionState(message:"界面预览",address:"不连接设备 · 示例数据",paired:true,connected:true,permission:true,audio:true)
+            state=ConnectionState(message:"界面预览",address:"不连接设备 · 示例数据",paired:true,connected:true,phase:.connected,permission:true,audio:true)
             loaded=true;settings.weather_enabled=true;settings.city="北京";settings.screen_seconds_min=3;settings.appearance=AppearanceSettings()
             radioStations=Array(RadioStation.presets.prefix(4));radioRevision=1;radioLoaded=true;radioCapacity=RadioStation.maximumCount
             return
@@ -85,7 +103,11 @@ final class AppModel: ObservableObject {
         engine.onState = { [weak self] state in
             guard let self=self else { return }
             if state.paired || (self.state.paired && !state.paired) { self.code="" }
-            self.state=state
+            self.state=state;self.onStateChanged?(state)
+        }
+        engine.onSwitchResult={ [weak self] message in self?.onSwitchResult?(message) }
+        engine.onComputers={ [weak self] rows,revision,message in
+            guard let self else{return};self.computers=rows;self.computerRevision=revision;self.computerMessage=message;self.computersLoading=false
         }
         engine.onSettings = { [weak self] prefs,source in
             guard let self=self,(self.requestedDevice ?? self.state.device)==source else { return }
@@ -193,6 +215,9 @@ final class AppModel: ObservableObject {
     func retryConnection() {onConnectionRequested?();engine.retry()}
     func retryBluetooth() {onConnectionRequested?();engine.retryBluetooth()}
     func saveShortcut() {
+        guard ComputerSwitchBinding.parse(switchShortcut)?.conflicts(with:shortcut) != true else {
+            result="与切到本机的快捷键相同，请使用另一组按键";return
+        }
         guard !preview else { result="这是界面预览，快捷键不会修改";return }
         do { try engine.setShortcut(shortcut);result="快捷键已保存，请在输入法中使用相同的「按住说话」快捷键" }
         catch { result=error.localizedDescription }

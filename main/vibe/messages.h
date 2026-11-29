@@ -10,10 +10,10 @@ typedef enum { V_MSG_KEY, V_MSG_JSON, V_MSG_PROVISION, V_MSG_CONNECTION_CHANGED,
 enum { V_KEY_SCREEN_VISIBLE=1U<<8 };
 typedef struct {
     vibe_msg_type_t type;
-    int key, event;
-    /* Key events reuse JSON's generation storage and one event flag, retaining
-     * the compact queue entry while capturing the visible screen at the edge. */
-    union { uint32_t link_generation;uint32_t ui_frame; };
+    /* Bounded key/event values leave space for both independent guards without
+     * enlarging the queue entry. A rendered frame is not a handover epoch. */
+    int16_t key, event;
+    uint32_t link_generation, ui_frame;
     /* Only JSON messages own a payload; key events do not reserve 1.5 KiB. */
     union { char *json; uint64_t key_at_ms; };
 } vibe_msg_t;

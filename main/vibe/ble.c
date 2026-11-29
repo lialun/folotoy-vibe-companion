@@ -34,7 +34,7 @@ static uint16_t tx_handle;
 static SemaphoreHandle_t tx_mutex;
 static uint8_t address_type,message_id;
 static atomic_bool ready,ble_enabled,npl_initialized;
-static atomic_bool streaming;
+static atomic_uint streaming_peer=UINT16_MAX;
 static atomic_bool radio_ingress;
 static struct ble_npl_event radio_clear_event;
 static bool advertising_connectable;
@@ -109,12 +109,12 @@ static void parameter_update_event(struct ble_npl_event *event) {
         if(!ble_gap_read_le_phy(link->handle,&tx_phy,&rx_phy)) {
             xSemaphoreTake(links_mutex,portMAX_DELAY);link->tx_phy=tx_phy;link->rx_phy=rx_phy;xSemaphoreGive(links_mutex);
         }
-        if(!vibe_ble_parameters_due(&link->parameters,now,desc.conn_itvl,desc.supervision_timeout)) continue;
+        if(!vibe_ble_parameters_due(&link->parameters,now,desc.conn_itvl,desc.conn_latency,desc.supervision_timeout)) continue;
         bool active=link->parameters.streaming;
         struct ble_gap_upd_params params={
             .itvl_min=active?VIBE_BLE_STREAM_INTERVAL:VIBE_BLE_IDLE_MIN_INTERVAL,
             .itvl_max=active?VIBE_BLE_STREAM_INTERVAL:VIBE_BLE_IDLE_MAX_INTERVAL,
-            .latency=0,.supervision_timeout=VIBE_BLE_SUPERVISION};
+            .latency=active?0:VIBE_BLE_IDLE_LATENCY,.supervision_timeout=VIBE_BLE_SUPERVISION};
         int result=ble_gap_update_params(link->handle,&params);
         if(result) {vibe_ble_parameters_observe(&link->parameters,now,result,desc.supervision_timeout);ESP_LOGW("vibe_ble","Parameter request deferred: result=%d attempt=%u",result,link->parameters.attempts);}
     }
@@ -122,9 +122,9 @@ static void parameter_update_event(struct ble_npl_event *event) {
 }
 static void streaming_update_event(struct ble_npl_event *event) {
     (void)event;if(!ready)return;
-    bool active=atomic_load(&streaming);uint64_t now=vibe_now();
+    unsigned peer=atomic_load(&streaming_peer);uint64_t now=vibe_now();
     for(unsigned i=0;i<LINK_SLOTS;i++)if(links[i].handle!=BLE_HS_CONN_HANDLE_NONE)
-        vibe_ble_parameters_stream(&links[i].parameters,now,active);
+        vibe_ble_parameters_stream(&links[i].parameters,now,links[i].handle==peer);
     parameter_schedule();
 }
 static void radio_clear(struct ble_npl_event *event) {
@@ -139,8 +139,9 @@ void vibe_ble_radio_ingress(bool enabled) {
     if (!enabled && ble_enabled && ready) ble_npl_eventq_put(nimble_port_get_dflt_eventq(),&radio_clear_event);
     xSemaphoreGive(tx_mutex);
 }
-void vibe_ble_streaming(bool active) {
-    if (atomic_exchange(&streaming,active)==active || !tx_mutex) return;
+void vibe_ble_streaming(bool active,uint16_t handle) {
+    unsigned peer=active?handle:UINT16_MAX;
+    if (atomic_exchange(&streaming_peer,peer)==peer || !tx_mutex) return;
     xSemaphoreTake(tx_mutex,portMAX_DELAY);
     if (ble_enabled && ready) ble_npl_eventq_put(nimble_port_get_dflt_eventq(),&streaming_event);
     xSemaphoreGive(tx_mutex);
@@ -159,7 +160,7 @@ static int gap_event(struct ble_gap_event *event,void *arg) {
             ble_link_t *link=find_link(handle);
             if(link) {
                 uint64_t now=vibe_now();vibe_ble_parameters_start(&link->parameters,now);
-                vibe_ble_parameters_stream(&link->parameters,now,atomic_load(&streaming));
+                vibe_ble_parameters_stream(&link->parameters,now,link->handle==atomic_load(&streaming_peer));
             }
             parameter_schedule();
             /* Keep the initial PHY/DLE procedures with the stack. Starting
@@ -180,7 +181,7 @@ static int gap_event(struct ble_gap_event *event,void *arg) {
         ble_link_t *link=find_link(event->conn_update.conn_handle);struct ble_gap_conn_desc desc;
         if(link && !ble_gap_conn_find(link->handle,&desc)) {
             vibe_ble_parameters_observe(&link->parameters,vibe_now(),event->conn_update.status,desc.supervision_timeout);
-            ESP_LOGI("vibe_ble","Connection parameters: status=%d interval=%u timeout=%u attempt=%u",event->conn_update.status,desc.conn_itvl,desc.supervision_timeout,link->parameters.attempts);
+            ESP_LOGI("vibe_ble","Connection parameters: status=%d interval=%u latency=%u timeout=%u attempt=%u",event->conn_update.status,desc.conn_itvl,desc.conn_latency,desc.supervision_timeout,link->parameters.attempts);
         }
         parameter_schedule();break;
     }

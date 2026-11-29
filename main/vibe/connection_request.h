@@ -32,10 +32,13 @@ static inline const char *vibe_connect_state(const vibe_connection_request_t *r)
     case V_CONNECT_CANCELLED:return "cancelled";default:return "idle";
     }
 }
-static inline bool vibe_connect_begin(vibe_connection_request_t *r,const char *client,const char *request,const char *digest,const char *name,bool replacing,uint64_t now) {
-    if (!vibe_connect_identity(client) || !vibe_connect_identity(request) || !vibe_connect_digest(digest) || !name || !name[0] || strlen(name)>48) return false;
-    /* The desktop sends a printable ASCII alias, avoiding absent CJK glyphs and control characters. */
+static inline bool vibe_connect_name(const char *name) {
+    if (!name || !name[0] || strlen(name)>48) return false;
     for (const unsigned char *p=(const unsigned char *)name;*p;p++) if (*p<32 || *p>126) return false;
+    return true;
+}
+static inline bool vibe_connect_begin(vibe_connection_request_t *r,const char *client,const char *request,const char *digest,const char *name,bool replacing,uint64_t now) {
+    if (!vibe_connect_identity(client) || !vibe_connect_identity(request) || !vibe_connect_digest(digest) || !vibe_connect_name(name)) return false;
     vibe_connect_tick(r,now);
     if (vibe_connect_matches(r,client,request,digest)) return true;
     if (r->phase==V_CONNECT_PENDING || r->phase==V_CONNECT_ACCEPTED) return false;

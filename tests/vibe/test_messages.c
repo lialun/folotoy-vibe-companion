@@ -30,6 +30,12 @@ int xQueueSend(QueueHandle_t queue,const void *message,unsigned timeout) {
 int main(void) {
     /* Twelve key slots no longer permanently consume about 18 KiB of JSON RAM. */
     assert(sizeof(vibe_msg_t)<=24);
+    vibe_msg_t edge={.type=V_MSG_KEY,.key=1,.event=1|V_KEY_SCREEN_VISIBLE,
+        .link_generation=6,.ui_frame=123,.key_at_ms=UINT64_C(0x100000001)};
+    assert(xQueueSend((void *)1,&edge,0)==pdTRUE);
+    assert(queued.key==1 && queued.event==(1|V_KEY_SCREEN_VISIBLE));
+    assert(queued.link_generation==6 && queued.ui_frame==123 &&
+           queued.key_at_ms==UINT64_C(0x100000001));
     char input[]="{\"value\":123}";
     assert(vibe_message_post_json((void *)1,input,strlen(input)));
     assert(allocations==1 && queued.type==V_MSG_JSON);

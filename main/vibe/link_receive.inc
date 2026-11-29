@@ -10,6 +10,9 @@ static void connection_reply(const struct sockaddr_in *from,bool ble,const char 
     if (ble) (void)vibe_ble_send_to(ntohs(from->sin_port)-1,2,line,n);
     else { unsigned char packet[193];packet[0]=2;memcpy(packet+1,line,n);sendto(udp,packet,n+1,MSG_DONTWAIT,(const struct sockaddr *)from,sizeof(*from)); }
 }
+#include "link_switch.inc"
+#include "agent_notification.h"
+#include "link_notifications.inc"
 static void process_packet(const uint8_t *packet,size_t n,const struct sockaddr_in *from,bool via_ble) {
     if (n && packet[0]==V_VOICE_FEEDBACK_TYPE) {
         vibe_voice_feedback_t feedback;
@@ -43,12 +46,15 @@ static void process_packet(const uint8_t *packet,size_t n,const struct sockaddr_
     const char *role=link_string(o,"role");
     bool addressed=target && !strcmp(target,s.device);
     bool discovery=packet[0]==3 && role && !strcmp(role,"pc");
+    if(packet[0]==2 && addressed && notification_receive(o,from,via_ble,now)){cJSON_Delete(o);return;}
+    if (packet[0]==2 && addressed && switch_receive(o,from,via_ble,now)) {cJSON_Delete(o);return;}
     if (addressed && type && (!strcmp(type,"connection.request") || !strcmp(type,"connection.cancel"))) {
         const char *result="busy";
         xSemaphoreTake(v_mutex,portMAX_DELAY);
         vibe_connection_request_t *r=&v_status.connection_request;
         if (!strcmp(type,"connection.request")) {
-            if (v_computers.count==VIBE_TRUSTED_MAX && !vibe_trusted_has(&v_computers,client)) result="full";
+            if (v_status.switching) result="busy";
+            else if (v_computers.count==VIBE_TRUSTED_MAX && !vibe_trusted_has(&v_computers,client)) result="full";
             else if (!v_model.recording && vibe_connect_begin(r,client,request,digest,link_string(o,"name"),s.paired,now)) result=vibe_connect_state(r);
         } else if (vibe_connect_matches(r,client,request,digest)) { r->phase=V_CONNECT_CANCELLED;result="cancelled"; }
         xSemaphoreGive(v_mutex);
@@ -69,7 +75,7 @@ static void process_packet(const uint8_t *packet,size_t n,const struct sockaddr_
     bool occupied=owner_seen && now-owner_seen<vibe_peer_timeout(s.heartbeat);
     vibe_connect_tick(&v_status.connection_request,now);
     bool approving=v_status.connection_request.phase==V_CONNECT_PENDING || v_status.connection_request.phase==V_CONNECT_ACCEPTED;
-    bool claim=discovery && type && !strcmp(type,"pc.status") && trusted && !occupied && !v_model.recording && !approving && !release_after_send;
+    bool claim=discovery && type && !strcmp(type,"pc.status") && trusted && !occupied && !v_model.recording && !v_status.switching && !approving && !release_after_send;
     if(type && (!strcmp(type,"voice.repair") || !strcmp(type,"voice.ready") || !strcmp(type,"voice.cancel"))) {
         /* Repairs cannot claim a lease or enter the UI command queue. Only the
          * current authenticated endpoint may request this recording's cache. */

@@ -26,7 +26,7 @@ struct CompanionView:View {
                         Text(sections[model.tab].0).font(.system(size:25,weight:.semibold))
                     }
                     Spacer()
-                    HStack(spacing:6) { Circle().fill(model.state.connected ? Palette.accent : .orange).frame(width:6,height:6);Text(model.state.recording ? "正在输入" : model.state.connected ? "设备在线" : "等待设备").font(.system(size:11,weight:.medium)) }
+                    HStack(spacing:6) { Circle().fill(model.state.connected ? Palette.accent : Palette.muted).frame(width:6,height:6);Text(ConnectionPresentation(phase:model.state.phase,title:"",detail:"").badge).font(.system(size:11,weight:.medium)) }
                         .padding(.horizontal,11).padding(.vertical,7).background(Palette.surface,in:Capsule())
                 }.padding(.horizontal,28).padding(.top,28).padding(.bottom,22)
                 ScrollView {
@@ -199,6 +199,7 @@ struct CompanionView:View {
     }
     private var device:some View {
         VStack(spacing:16) {
+            PairedComputersView(model:model)
             card("显示","sun.max") {
                 if model.settings.appearance != nil {
                     VStack(alignment:.leading,spacing:12) {

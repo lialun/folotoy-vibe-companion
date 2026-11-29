@@ -20,12 +20,14 @@ extern "C" {
 #endif
 
 #define VIBE_PORT 33333
+#define VIBE_DISCOVERY_MAX 592
 typedef struct {
     vibe_connection_request_t connection_request;
     bool paired; /* Derived from the trust registry by vibe_snapshot(). */
     bool ble_peer, wifi, peer, audio_ready, hotkey_ready, audio_busy, audio_fault, provisioning;
     bool radio_playing, radio_loading, radio_pcm, voice_v2, voice_repair, voice_handshake, voice_interleave;
-    bool voice_feedback;
+    bool voice_feedback,computer_switch,switching;
+    uint64_t switch_feedback_until;
     unsigned radio_state;
     char radio_name[64], radio_description[96],radio_error[64];
     vibe_weather_t forecast;
@@ -63,11 +65,15 @@ esp_err_t vibe_network_init(void);
 void vibe_network_wake(void);
 /* Audio worker publishes actual radio activity, including reconnect backoff. */
 void vibe_network_radio_activity(bool active);
+bool vibe_network_voice_active(void);
 void vibe_network_release(void);
 /* Called by the controller under v_mutex, only after credential persistence. */
 void vibe_network_commit(const char *client);
 bool vibe_connection_approved(const char *token,const char *client,const char *request);
 bool vibe_network_generation_matches(uint32_t generation);
+/* Called with v_mutex held. Includes raw button edges not yet dequeued. */
+bool vibe_input_idle(void);
+void vibe_input_switching(bool switching);
 /* One disposable weather worker. Audio pauses and joins it before taking RAM. */
 void vibe_weather_poll(uint64_t now);
 void vibe_weather_pause(void);

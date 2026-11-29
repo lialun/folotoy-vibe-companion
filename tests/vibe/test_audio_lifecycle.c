@@ -13,6 +13,7 @@ static void test_pcm_release(void *ptr);
 #include "../../main/vibe/audio.c"
 #define vibe_voice_capture capture_on_audio_worker
 #include "../../main/vibe/voice_capture.c"
+void vibe_power_voice(uint64_t began_ms,uint64_t captured_ms) {(void)began_ms;(void)captured_ms;}
 #undef vibe_voice_capture
 #undef malloc
 #undef free
@@ -28,10 +29,12 @@ static bool ble_streaming;
 static vibe_media_owner_t media_owner;
 static unsigned tail_waits;
 static bool press_during_tail;
-void vibe_ble_streaming(bool active) {ble_streaming=active;}
+void vibe_ble_streaming(bool active,uint16_t handle) {(void)handle;ble_streaming=active;}
 static bool replace_during_read,ready_reply=true,change_owner_during_read;
+static unsigned reads_before_ready,release_after_reads=1,read_count;
+static uint64_t ready_at;
 static uint32_t generation=7;
-static unsigned stop_reason;
+static unsigned stop_reason,expected_sequence;
 static vibe_voice_mode_t last_voice_mode;
 static unsigned radio_waits[3],radio_wait_count;
 static unsigned pcm_live,pcm_peak;
@@ -50,7 +53,7 @@ static bool network_uplink,network_effect,radio_intent;
 static uint64_t network_release_at;
 static void network_power_tick(void) {
     if(network_release_at && now>=network_release_at)network_uplink=false;
-    vibe_ble_streaming(network_uplink || radio_intent);
+    vibe_ble_streaming(network_uplink || radio_intent,1);
     vibe_wifi_power_action_t action=vibe_wifi_power_next(&network_power,true,false,network_uplink,radio_intent);
     if(action==V_WIFI_POWER_UNCHANGED)return;
     network_effect=true;
@@ -67,10 +70,10 @@ uint32_t esp_random(void) {static uint32_t nonce=1;return nonce++;}
 uint32_t vibe_network_generation(void) {return generation;}
 void vibe_voice_report(void) {assert(v_status.voice_v2);}
 vibe_voice_counters_t vibe_voice_counters(void) {return (vibe_voice_counters_t){0};}
-unsigned vibe_voice_begin(uint64_t session,uint32_t owner,vibe_voice_mode_t mode,bool feedback){(void)feedback;last_voice_mode=mode;assert(session && owner==7);network_uplink=true;network_release_at=0;network_power_tick();return 4;}
+unsigned vibe_voice_begin(uint64_t session,uint32_t owner,vibe_voice_mode_t mode,bool feedback,bool handshake){(void)feedback;(void)handshake;expected_sequence=0;last_voice_mode=mode;assert(session && owner==7);network_uplink=true;network_release_at=0;network_power_tick();return 4;}
 unsigned vibe_voice_links(uint32_t owner){assert(owner==7);return 1;}
 void vibe_voice_end(uint64_t session,uint32_t owner){assert(session && owner==7);network_release_at=now+V_VOICE_RETAIN_MS;}
-bool vibe_voice_uplink_is_ready(uint64_t session,uint32_t owner){assert(session && owner==7);return ready_reply;}
+bool vibe_voice_uplink_is_ready(uint64_t session,uint32_t owner){assert(session && owner==7);return ready_reply && now>=ready_at;}
 bool vibe_voice_uplink_cancelled(uint64_t session,uint32_t owner){assert(session && owner==7);return false;}
 
 uint64_t vibe_now(void) { return now; }
@@ -129,11 +132,13 @@ void bsp_audio_set_volume(uint8_t volume) { assert(!sleeping && volume<=100); }
 esp_err_t bsp_audio_read(void *pcm,size_t bytes) {
     assert(!sleeping && bytes==ADPCM_BLOCK_SAMPLES*2 && power_save==WIFI_PS_NONE);
     if (fail_read) return ESP_FAIL;
+    ++read_count;now+=100;
+    if(now<ready_at)++reads_before_ready;
     int16_t *samples=pcm;
     for (size_t i=0;i<bytes/2;i++) samples[i]=i%2 ? 1000 : -1000;
     if (change_owner_during_read) {++generation;change_owner_during_read=false;}
     else if (replace_during_read) {++v_model.voice_request;replace_during_read=false;}
-    else v_model.recording=false; /* Physical release after one block. */
+    else if(!release_after_reads || read_count>=release_after_reads)v_model.recording=false;
     return ESP_OK;
 }
 esp_err_t bsp_audio_write(const void *pcm,size_t bytes) {
@@ -153,7 +158,7 @@ void vibe_send_json(const char *json) {
 void vibe_send_json_owned(const char *json,uint32_t owner,vibe_delivery_t delivery) {assert(owner==7);assert(delivery==(strstr(json,"voice.stats")?V_DELIVERY_BOTH:V_DELIVERY_CRITICAL));vibe_send_json(json); }
 int vibe_send_voice(const void *bytes,size_t length,uint32_t owner) {
     const uint8_t *p=bytes;assert(owner==7 && length==VIBE_VOICE_BODY);
-    assert(p[0] && p[8]==0 && p[9]==0 && p[10]==0 && p[11]==0);++packets;return 0;
+    assert(p[0] && ((uint32_t)p[8]|((uint32_t)p[9]<<8)|((uint32_t)p[10]<<16)|((uint32_t)p[11]<<24))==expected_sequence++);++packets;return 0;
 }
 void vibe_radio_url(char *url,unsigned capacity) { snprintf(url,capacity,"http://test/radio"); }
 void vibe_radio_status(unsigned state,const char *detail) { (void)detail; v_status.radio_state=state; }
@@ -233,7 +238,7 @@ int main(void) {
     v_status.voice_handshake=true;ready_reply=false;v_model.recording=true;
     unsigned previous_packets=packets;
     process_audio(V_START_AUDIO);
-    assert(stop_reason==6 && packets==previous_packets && !v_model.recording);
+    assert(stop_reason==6 && packets==previous_packets+1 && !v_model.recording);
     assert(last_voice_mode==V_VOICE_V2); /* Readiness does not imply interleaved assembly. */
     ready_reply=true;v_status.voice_interleave=true;v_model.recording=true;
     process_audio(V_START_AUDIO);assert(last_voice_mode==V_VOICE_STREAM && stop_reason==0);
@@ -241,6 +246,22 @@ int main(void) {
     process_audio(V_START_AUDIO);assert(last_voice_mode==V_VOICE_STREAM && stop_reason==0);
     v_status.voice_interleave=false;v_status.voice_handshake=true;v_model.recording=true;
     process_audio(V_START_AUDIO);assert(last_voice_mode==V_VOICE_V2 && stop_reason==0);
+    /* A slow cold BLE handshake must not stop draining the microphone. */
+    read_count=reads_before_ready=0;release_after_reads=8;ready_at=now+300;
+    v_model.recording=true;unsigned before_cold=packets;
+    process_audio(V_START_AUDIO);
+    assert(reads_before_ready>=2 && packets==before_cold+8 && stop_reason==0);
+    /* A short gesture released before ready is retained, then ends normally. */
+    read_count=reads_before_ready=0;release_after_reads=1;ready_at=now+600;
+    v_model.recording=true;before_cold=packets;
+    process_audio(V_START_AUDIO);
+    assert(read_count==1 && packets==before_cold+1 && stop_reason==0);
+    /* A smaller arena fails explicitly rather than overwrite startup speech. */
+    read_count=0;release_after_reads=8;ready_at=now+600;
+    v_model.recording=true;
+    process_audio(V_START_AUDIO);
+    assert(read_count==4 && stop_reason==6 && !v_model.recording);
+    ready_at=0;release_after_reads=1;
     for(unsigned modern=0;modern<2;modern++) {
         v_status.voice_v2=modern;v_status.voice_handshake=false;v_model.recording=true;change_owner_during_read=true;
         process_audio(V_START_AUDIO);assert(!v_model.recording && generation==8 && (!modern || stop_reason==1));
@@ -258,6 +279,8 @@ int main(void) {
     assert(tail_waits==1 && radios==before_radio+1 && pending() && ble_streaming);
     assert(take_requests()==V_START_AUDIO);
     media_owner=V_MEDIA_IDLE;network_uplink=false;network_power_tick();
+    unsigned before_alert_writes=writes;v_model.recording=true;process_audio(V_START_AUDIO|V_AGENT_ALERT);
+    assert(writes==before_alert_writes && !v_model.recording); /* A queued notice never plays behind a new capture. */
     test_pcm_release(capture_pcm);capture_pcm=NULL;
     puts("Application audio: capture request replacement, handshake timeout, boot rollback and radio lifecycle PASS");
 }

@@ -6,6 +6,14 @@ struct DeviceConnectionView:View {
     @State private var switching:String?
     @State private var confirmSwitch=false
     @State private var confirmUnpair=false
+    private func actionTitle(for device:DiscoveredDevice)->String {
+        guard device.hasWiFi || device.hasBLE else{return "离线"}
+        guard device.id==model.state.device else{return "连接"}
+        if model.state.connected {return "已连接"}
+        if model.state.phase == .switching {return "切换中"}
+        if model.state.connectionRequestActive {return model.state.waitingForConfirmation ? "待确认":"连接中"}
+        return model.state.canSwitch ? "切到本机":"连接"
+    }
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             HStack {
@@ -15,12 +23,7 @@ struct DeviceConnectionView:View {
                 Button { model.retryConnection() } label: { Label("刷新",systemImage:"arrow.clockwise") }
                     .buttonStyle(.borderless).font(.system(size:11))
             }
-            if model.state.devices.isEmpty {
-                Text("打开设备和蓝牙，或连接同一局域网。").font(.system(size:11)).foregroundStyle(Palette.muted)
-                Button("打开局域网权限") {
-                    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")!)
-                }.buttonStyle(.bordered).controlSize(.small)
-            } else {
+            if !model.state.devices.isEmpty {
                 ForEach(model.state.devices) { device in
                     Button {
                         if device.id != model.state.device && model.hasUnsavedDeviceEdits { switching=device.id;confirmSwitch=true }
@@ -31,15 +34,21 @@ struct DeviceConnectionView:View {
                                 .foregroundStyle(device.id==model.state.device ? Palette.accent : Palette.muted)
                             VStack(alignment:.leading,spacing:4) {
                                 Text(device.title).font(.system(size:12,weight:.medium))
-                                Text([device.hasWiFi ? "Wi-Fi" : "",device.hasBLE ? "蓝牙" : ""].filter{!$0.isEmpty}.joined(separator:" · ")).font(.system(size:10,design:.monospaced)).foregroundStyle(Palette.muted)
+                                Text(!(device.hasWiFi || device.hasBLE) ? "离线" : [device.hasWiFi ? "Wi-Fi" : "",device.hasBLE ? "蓝牙" : ""].filter{!$0.isEmpty}.joined(separator:" · ")).font(.system(size:10,design:.monospaced)).foregroundStyle(Palette.muted)
                             }
                             Spacer()
-                            Text(device.id==model.state.device && model.state.connected ? "已连接" : device.id==model.state.device && model.state.connectionRequestActive ? (model.state.waitingForConfirmation ? "待确认" : "连接中") : "连接")
+                            Text(actionTitle(for:device))
                                 .font(.system(size:11,weight:.medium)).foregroundStyle(Palette.accent)
                         }.padding(10).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                             .background(device.id==model.state.device ? Palette.accent.opacity(0.07) : Palette.background.opacity(0.4),in:RoundedRectangle(cornerRadius:8))
-                    }.buttonStyle(.plain).disabled(device.id==model.state.device && (model.state.connected || model.state.connectionRequestActive))
+                    }.buttonStyle(.plain).disabled(!(device.hasWiFi || device.hasBLE) || (device.id==model.state.device && (model.state.connected || model.state.connectionRequestActive || model.state.phase == .switching)))
                 }
+            }
+            if !model.state.detail.isEmpty {
+                Text(model.state.detail).font(.system(size:11)).foregroundStyle(Palette.muted).fixedSize(horizontal:false,vertical:true)
+            }
+            if !model.state.connectionNotice.isEmpty {
+                Text(model.state.connectionNotice).font(.system(size:11)).foregroundStyle(Palette.accent).fixedSize(horizontal:false,vertical:true)
             }
             if model.state.connected {
                 Text([model.state.wifiConnected ? "Wi-Fi 已连接" : "",model.state.bleConnected ? "蓝牙已连接" : ""].filter{!$0.isEmpty}.joined(separator:" · "))
@@ -48,7 +57,7 @@ struct DeviceConnectionView:View {
             if !model.state.bluetoothStatus.isEmpty {
                 Text(model.state.bluetoothStatus).font(.system(size:11)).foregroundStyle(Palette.muted)
             }
-            if model.state.bluetoothPairingRepairRequired {
+            if model.state.bluetoothPairingRepairRequired && model.state.devices.contains(where:{$0.id==model.state.device && $0.hasBLE}) {
                 Text("在系统蓝牙中忽略 Vibe-\(model.state.device)，然后重试。")
                     .font(.system(size:11)).foregroundStyle(Palette.muted)
                 HStack {
@@ -67,6 +76,8 @@ struct DeviceConnectionView:View {
             } else if model.state.paused {
                 Button("重新连接") { model.selectDevice(model.state.device) }.controlSize(.small).buttonStyle(.bordered)
             }
+            Divider().overlay(Palette.line)
+            ComputerSwitchSettingsView(model:model)
         }.alert("切换设备？",isPresented:$confirmSwitch) {
             Button("取消",role:.cancel) { switching=nil }
             Button("切换",role:.destructive) { if let id=switching { model.selectDevice(id) };switching=nil }

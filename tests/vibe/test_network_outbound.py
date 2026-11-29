@@ -101,3 +101,35 @@ with tempfile.TemporaryDirectory(prefix='vibe-outbound-') as directory:
                     '-fsanitize=address,undefined','-I'+str(ROOT/'tests/vibe/stubs'),
                     '-I'+str(ROOT/'main/vibe'),str(target/'main.c'),'-o',str(target/'test')],check=True)
     subprocess.run([str(target/'test')],check=True)
+
+# Exercise the production discovery formatter at the protocol's numeric bounds.
+# The public BLE characteristic must fit ATT; private replies need one type byte
+# plus their terminating NUL in VIBE_DISCOVERY_MAX.
+start=source.index('int vibe_discovery_json(')
+end=source.index('\nstatic void hello_to(',start)
+formatter=source[start:end]
+limit=int(__import__('re').search(r'#define VIBE_DISCOVERY_MAX (\d+)',(ROOT/'main/vibe/vibe.h').read_text()).group(1))
+fixture=r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct {bool paired,busy,wifi;char device[13],ip[16];uint32_t revision,owner;} link_snapshot_t;
+static uint32_t boot_nonce=UINT32_MAX;
+static uint64_t vibe_now(void){return UINT64_MAX;}
+static link_snapshot_t link_snapshot(void){return (link_snapshot_t){.device="aabbccddeeff",.ip="255.255.255.255",.wifi=true,.revision=UINT32_MAX,.owner=UINT32_MAX};}
+'''
+with tempfile.TemporaryDirectory(prefix='vibe-discovery-') as directory:
+ p=Path(directory)
+ main=f'''
+int main(void) {{char text[{limit}];
+ int n=vibe_discovery_json(text,sizeof(text)-1,false,true,false);assert(n>0 && n<{limit}-1);
+ assert(strstr(text,"agentMulti") && strstr(text,"computers"));
+ n=vibe_discovery_json(text,sizeof(text),false,false,false);assert(n>0 && n<=512);
+ assert(vibe_discovery_json(text,16,false,true,false)==0);
+ puts("Discovery formatter: maximum numeric widths, bounded replies and ATT metadata PASS");return 0;}}
+'''
+ (p/'formatter.c').write_text(fixture+formatter+main)
+ subprocess.run([os.getenv('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror',str(p/'formatter.c'),'-o',str(p/'test')],check=True)
+ subprocess.run([str(p/'test')],check=True)

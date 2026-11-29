@@ -26,6 +26,7 @@
 #include "nvs_flash.h"
 #include "key_guard.h"
 #include "input_gate.h"
+#include "input_handover.h"
 #include <stdatomic.h>
 #include <math.h>
 #include <stdio.h>
@@ -43,6 +44,11 @@ SemaphoreHandle_t v_mutex;
 QueueHandle_t v_queue;
 static atomic_bool input_overflow;
 static bool held[3], long_press[3];
+static vibe_input_handover_t input_handover;
+bool vibe_input_idle(void) {
+    return vibe_input_queue_idle(&input_handover) && !held[0] && !held[1] && !held[2];
+}
+void vibe_input_switching(bool switching) {vibe_input_freeze(&input_handover,switching);}
 static atomic_bool screen_visible;
 static vibe_prompt_input_t prompt_input;
 static vibe_enter_intent_t enter_intent;
@@ -60,7 +66,8 @@ void vibe_snapshot(vibe_model_t *m, vibe_prefs_t *p, vibe_status_t *s) {
     if (p) *p=v_prefs;
     if (s) {
         *s=v_status;s->paired=v_computers.count>0 || v_legacy_computer;
-        uint64_t now=vibe_now();s->quota_pages=vibe_quota_pages(&v_quotas,now);
+        uint64_t now=vibe_now();
+        s->quota_pages=vibe_quota_pages(&v_quotas,now);
         unsigned base=v_prefs.weather_enabled && v_status.forecast.valid?4:0,selected=0;
         s->quota.count=0;s->quota_part=s->quota_parts=0;
         if(vibe_quota_select(v_model.weather_page,base,s->quota_pages,&selected))vibe_quota_page(&v_quotas,now,selected,&s->quota,&s->quota_part,&s->quota_parts);
@@ -188,6 +195,8 @@ static bool forget_computer(const char *client) {
     } else next=(vibe_trusted_computers_t){0};
     bool saved=save_computers(&next);
     if (saved) {
+        if(client)vibe_agent_remove_computer(&v_status.agent_alert,vibe_agent_hash(client));
+        else v_status.agent_alert=(vibe_agent_alert_t){0};
         v_status.connection_request=(vibe_connection_request_t){0};
         memset(&v_quotas,0,sizeof(v_quotas));v_status.token[0]=0;v_status.audio_ready=false;v_status.hotkey_ready=false;
         v_status.peer_seen_ms=0;v_status.peer=false;
@@ -199,6 +208,7 @@ static bool forget_computer(const char *client) {
     }
     return saved;
 }
+#include "computer_management.inc"
 /* Runs only on the controller task. Authentication precedes every mutation. */
 static void receive_json(const char *s) {
     cJSON *o=cJSON_Parse(s); if (!o) return;
@@ -224,6 +234,8 @@ static void receive_json(const char *s) {
         }
     } else if (!v_status.token[0] || strcmp(token,v_status.token)) {
         /* Do not expose configuration to unauthenticated LAN traffic. */
+    } else if (!strncmp(t->valuestring,"computers.",10)) {
+        computers_command(o,t->valuestring,id);
     } else if (!strcmp(t->valuestring,"pc.unpair")) {
         const cJSON *client=cJSON_GetObjectItemCaseSensitive(o,"client");
         bool saved=cJSON_IsString(client) && vibe_connect_identity(client->valuestring) && forget_computer(client->valuestring);prefs_reply(id,saved?NULL:"设备保存失败，请重试");
@@ -236,6 +248,7 @@ static void receive_json(const char *s) {
             ESP_LOGW(TAG,"Computer registry migration deferred");
         unsigned seconds=5;
         if (integer(o,"idleHeartbeat",&seconds,5,30)) v_status.heartbeat_ms=vibe_peer_interval(seconds);
+        v_status.computer_switch=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"computerSwitch"));
         v_status.audio_ready=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"audioReady"));
         v_status.hotkey_ready=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"hotkeyReady"));
         const cJSON *voice=cJSON_GetObjectItemCaseSensitive(o,"voiceV2");
@@ -287,28 +300,6 @@ static void receive_json(const char *s) {
         cJSON *r=cJSON_CreateObject();cJSON_AddStringToObject(r,"event","weather.reply");cJSON_AddStringToObject(r,"id",id);cJSON_AddBoolToObject(r,"ok",ok);send_object(r);
     } else if (!strcmp(t->valuestring,"power.get") || !strcmp(t->valuestring,"power.reset")) {
         send_object(vibe_power_reply(id,!strcmp(t->valuestring,"power.reset")));
-    } else if (!strcmp(t->valuestring,"agent.notify")) {
-        static const char *agents[]={"codex","claude","opencode","dsh","zcode","gemini","qwen"};
-        static const char *kinds[]={"completed","approval","input","failed"};
-        const cJSON *agent=cJSON_GetObjectItemCaseSensitive(o,"agent"),*kind=cJSON_GetObjectItemCaseSensitive(o,"kind");
-        unsigned a=7,k=4,ttl=0;
-        if (cJSON_IsString(agent)) for (unsigned i=0;i<7;i++) if (!strcmp(agent->valuestring,agents[i])) a=i;
-        if (cJSON_IsString(kind)) for (unsigned i=0;i<4;i++) if (!strcmp(kind->valuestring,kinds[i])) k=i;
-        bool valid=id[0] && strlen(id)==36 && integer(o,"ttl_ms",&ttl,1,10000);
-        const cJSON *expires=cJSON_GetObjectItemCaseSensitive(o,"expires");
-        const time_t epoch=time(NULL);
-        if (!cJSON_IsNumber(expires) || !isfinite(expires->valuedouble)) valid=false;
-        else if (epoch>=1700000000 && expires->valuedouble<(double)epoch) valid=false;
-        const cJSON *custom_name=cJSON_GetObjectItemCaseSensitive(o,"name");
-        if(a==7) {
-            const char *key=cJSON_IsString(agent)?agent->valuestring:"";
-            if(strlen(key)!=16 || strncmp(key,"x-",2))valid=false;
-            else for(unsigned i=2;i<16;i++)if(!((key[i]>='0' && key[i]<='9') || (key[i]>='a' && key[i]<='f')))valid=false;
-        }
-        bool accepted=valid && vibe_agent_push_named(&v_status.agent_alert,vibe_agent_hash(id),a,k,
-            cJSON_IsString(custom_name)?custom_name->valuestring:NULL,vibe_now(),ttl);
-        cJSON *reply=cJSON_CreateObject();cJSON_AddStringToObject(reply,"event","agent.reply");cJSON_AddStringToObject(reply,"id",id);
-        cJSON_AddBoolToObject(reply,"ok",accepted);send_object(reply);
     } else if (!strcmp(t->valuestring,"playback.status")) {
         const cJSON *session=cJSON_GetObjectItemCaseSensitive(o,"session");
         if (cJSON_IsString(session)) vibe_radio_remote_status(session->valuestring,cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"failed")));
@@ -342,12 +333,18 @@ static void receive_json(const char *s) {
 }
 static void key_callback(bsp_btn_t key,bsp_btn_ev_t event,void *user) {
     (void)user;
+    if ((unsigned)key>=3) return;
+    vibe_event_t input_event=event==BSP_BTN_PRESS?V_PRESS:event==BSP_BTN_RELEASE?V_RELEASE:V_LONG;
+    vibe_input_observe(&input_handover,key,input_event);
     if (key_guard_consume(&wake_guard,event==BSP_BTN_RELEASE,esp_timer_get_time())) return;
     if (event!=BSP_BTN_PRESS && event!=BSP_BTN_RELEASE && event!=BSP_BTN_LONG) return;
     vibe_msg_t msg={.type=V_MSG_KEY,.key=key,.event=(int)event|
         (atomic_load_explicit(&screen_visible,memory_order_acquire)?V_KEY_SCREEN_VISIBLE:0),
-        .ui_frame=vibe_ui_connection_frame(NULL),.key_at_ms=(uint64_t)(esp_timer_get_time()/1000)};
-    if (xQueueSend(v_queue,&msg,0)!=pdTRUE) atomic_store_explicit(&input_overflow,true,memory_order_release);
+        .ui_frame=vibe_ui_connection_frame(NULL),.key_at_ms=(uint64_t)(esp_timer_get_time()/1000),
+        .link_generation=vibe_input_capture(&input_handover)};
+    if (xQueueSend(v_queue,&msg,0)!=pdTRUE) {
+        vibe_input_delivered(&input_handover);atomic_store_explicit(&input_overflow,true,memory_order_release);
+    }
 }
 static void execute(unsigned actions) {
     vibe_radio_catalog_sync();
@@ -447,10 +444,19 @@ void app_main(void) {
         if (have && msg.type==V_MSG_KEY) msg.event&=~V_KEY_SCREEN_VISIBLE;
         xSemaphoreTake(v_mutex,portMAX_DELAY);
         uint64_t now=vibe_now();
+        if (have && msg.type==V_MSG_KEY) {
+            vibe_input_delivered(&input_handover);
+            vibe_event_t event=msg.event==BSP_BTN_PRESS?V_PRESS:msg.event==BSP_BTN_RELEASE?V_RELEASE:V_LONG;
+            if ((unsigned)msg.key<3 && vibe_input_handover_consume(&input_handover,msg.key,event,msg.link_generation)) {
+                held[msg.key]=false;long_press[msg.key]=false;
+                vibe_enter_intent_reset(&enter_intent);msg.type=V_MSG_CONNECTION_CHANGED;
+            }
+        }
+        if (v_status.switching) {v_model.screen_on=true;v_model.last_activity_ms=now;}
         bool had_radio_peer=v_status.peer && v_status.radio_pcm;
         v_status.peer=v_status.peer_seen_ms && now-v_status.peer_seen_ms<6000 && (v_status.wifi || v_status.ble_peer);
         if (!had_radio_peer && v_status.peer && v_status.radio_pcm && v_model.radio_active && v_model.radio_requested && !v_model.recording) vibe_audio_request(V_RADIO_CHANGED);
-        v_model.enter_ready=v_status.peer && v_status.hotkey_ready && v_status.token[0];
+        v_model.enter_ready=!v_status.switching && v_status.peer && v_status.hotkey_ready && v_status.token[0];
         /* A prior codec failure must not disable Enter or prevent a wake retry. */
         v_model.voice_ready=v_model.enter_ready && v_status.audio_ready;
         bool overflow=atomic_exchange_explicit(&input_overflow,false,memory_order_acq_rel);
@@ -530,11 +536,11 @@ void app_main(void) {
                 before_page,v_model.page,before_timer,v_model.timer,
                 (unsigned long long)vibe_model_remaining(&v_model,now));
         }
-        if (vibe_agent_tick(&v_status.agent_alert,now,v_model.recording || v_model.page==V_PROVISION || connection_prompt))
+        if (vibe_agent_tick(&v_status.agent_alert,now,v_model.recording || vibe_network_voice_active() || v_model.page==V_PROVISION || connection_prompt || v_status.switching))
             execute(V_AGENT_ALERT);
         unsigned info_pages=(v_prefs.weather_enabled && v_status.forecast.valid?4:0)+vibe_quota_pages(&v_quotas,now);
         if(v_model.info_pages!=info_pages){v_model.info_pages=info_pages;if(v_model.weather_page>=info_pages)v_model.weather_page=0;v_model.info_rotated_ms=now;}
-        v_model.info_blocked=v_status.agent_alert.visible || connection_prompt;
+        v_model.info_blocked=v_status.agent_alert.visible || connection_prompt || v_status.switching;
         execute(vibe_model_tick(&v_model,now));
         if (v_status.agent_alert.visible) { v_model.screen_on=true;v_model.last_activity_ms=now; }
         int bl=v_model.screen_on ? v_model.brightness : 0;

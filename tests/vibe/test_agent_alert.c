@@ -4,7 +4,7 @@
 #include <string.h>
 int main(void) {
     vibe_agent_alert_t s={0};
-    assert(sizeof(s)<=560);
+    assert(sizeof(s)<=608); /* Four waiting notices + one visible, including source names. */
     assert(!vibe_agent_push(&s,0,0,0,0,10000));
     assert(!vibe_agent_push(&s,1,7,0,0,10000));
     assert(!vibe_agent_push(&s,1,0,4,0,10000));
@@ -54,5 +54,15 @@ int main(void) {
     assert(vibe_agent_tick(&custom,0,false) && !strcmp(custom.active.name,"Company Agent"));
     assert(vibe_agent_push_named(&custom,200,7,1,"Changed Name",100,10000) && !custom.count);
     assert(vibe_agent_dismiss(&custom));
+    vibe_agent_alert_t multi={0};
+    assert(vibe_agent_push_from(&multi,300,0,0,NULL,10,"Home Mac",0,120000));
+    assert(vibe_agent_push_from(&multi,301,1,1,NULL,20,"Office Mac",0,120000));
+    assert(!vibe_agent_tick(&multi,20000,true) && multi.count==2);
+    assert(vibe_agent_tick(&multi,21000,false) && !strcmp(multi.active.computer_name,"Home Mac"));
+    vibe_agent_remove_computer(&multi,10);assert(!multi.visible && multi.count==1);
+    assert(vibe_agent_tick(&multi,22000,false) && multi.active.computer==20);
+    vibe_agent_remove_computer(&multi,20);assert(!multi.visible && !multi.count);
+    assert(!vibe_agent_push_from(&multi,302,0,0,NULL,10,"Bad\nName",0,120000));
+    assert(!vibe_agent_push_from(&multi,302,0,0,NULL,10,"Home",0,120001));
     printf("Agent fixed queue: PASS (%zu resident bytes)\n",sizeof(s));
 }

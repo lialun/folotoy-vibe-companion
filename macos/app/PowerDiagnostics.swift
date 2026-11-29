@@ -60,6 +60,7 @@ struct HeapSnapshot {
 struct PowerSnapshot {
     let received:Date
     let elapsedMS:Double?,blankMS:Double?,blankSleepMS:Double?,sleepMS:Double?,longestMS:Double?
+    let uptimeMS:Double?,voiceMS:Double?,lastVoiceMS:Double?,radioMS:Double?,voiceSessions:Int?
     let sleeps:Int?,rejects:Int?,battery:Int?,millivolts:Int?,usb:Bool?,keyWake:Bool?
     let locks:[PowerLockGroup],rawLocks:String,locksReported:Bool,locksTruncated:Bool,unparsedLocks:Bool
     let heap:HeapSnapshot?
@@ -71,6 +72,8 @@ struct PowerSnapshot {
         }
         func integer(_ key:String)->Int? { number(key).map{Int($0)} }
         elapsedMS=number("elapsed_ms");blankMS=number("blank_ms");blankSleepMS=number("blank_sleep_ms")
+        uptimeMS=number("uptime_ms");voiceMS=number("voice_ms");lastVoiceMS=number("last_voice_ms")
+        radioMS=number("radio_ms");voiceSessions=integer("voice_sessions")
         sleepMS=number("sleep_ms");longestMS=number("longest_ms");sleeps=integer("sleeps");rejects=integer("rejects")
         battery=integer("battery").flatMap{$0<=100 ? $0 : nil};millivolts=integer("millivolts").flatMap{$0>0 ? $0 : nil}
         usb=body["usb_host"] as? Bool;keyWake=body["key_wake"] as? Bool
@@ -124,6 +127,7 @@ struct PowerSnapshot {
         let date=ISO8601DateFormatter().string(from:received)
         return ["Vibe 待机诊断 \(date)",
             "elapsed_ms=\(number(elapsedMS)) blank_ms=\(number(blankMS)) blank_sleep_ms=\(number(blankSleepMS)) sleep_ms=\(number(sleepMS))",
+            "uptime_ms=\(number(uptimeMS)) voice_ms=\(number(voiceMS)) voice_sessions=\(integer(voiceSessions)) last_voice_ms=\(number(lastVoiceMS)) radio_ms=\(number(radioMS))",
             "sleeps=\(integer(sleeps)) rejects=\(integer(rejects)) longest_ms=\(number(longestMS))",
             "battery_pct=\(integer(battery)) battery_mv=\(integer(millivolts)) usb_host=\(boolean(usb)) key_wake=\(boolean(keyWake))",
             "heap_8bit_bytes: used=\(number(heap?.used)) free=\(number(heap?.free)) largest=\(number(heap?.largest)) min_free=\(number(heap?.minimum))",

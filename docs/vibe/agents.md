@@ -171,3 +171,28 @@ then verify wake, one chime, no duplicate and timely voice input on the toy.
 ## Quotas and custom Agents
 
 The same integration controls provide [quota collection](quotas.md). **Connect your own Agent** prepares a copyable prompt for both alerts and quotas; see [the local callback contract](agents-custom.md).
+
+## Multiple computers
+
+Every previously paired computer running Vibe Companion can deliver Agent alerts
+when it can reach the device over LAN or an existing BLE attachment. Sending an
+alert does not acquire the input session or change the voice/Enter computer.
+Sending an alert uses existing links and never initiates a BLE connection. Only
+the current input computer receives streaming BLE parameters; observer links
+retain the existing idle policy. The popup identifies the source computer. During recording and retained audio drain,
+alerts wait on their source computer and expire after two minutes; stale alerts
+are discarded. Each desktop queue holds at most eight events, retries use the
+same event identity, and the device deduplicates copies from both links.
+
+In **Device settings > Paired computers**, the current input computer reads the
+authoritative device registry. Rename a computer, toggle its Agent alerts, or
+remove its pairing there. Changes become visible after device acknowledgement.
+The desktop retains Unicode names; the device uses the Latin label shown in the
+rename preview. Removing a different computer leaves the current input session intact. Removing
+the current computer disconnects it. Recording and audio drain take priority over
+management operations. Up to four computers can be remembered; concurrent BLE
+attachments remain limited by the existing two-link capacity.
+
+Existing pairing credentials migrate automatically. The extended registry uses
+`VTC2`; earlier firmware does not understand this format. A firmware downgrade
+requires pairing again. Keep matching desktop and device builds for this feature.

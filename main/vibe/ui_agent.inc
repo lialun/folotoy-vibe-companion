@@ -1,8 +1,8 @@
 /* Compact, non-modal notice drawn after the existing page. No child objects,
  * image/snapshot buffers, independent timer or borrowed audio memory. */
 static unsigned agent_popup_state;
-static char agent_popup_name[33];
-static const lv_area_t agent_popup_area={8,118,211,197};
+static char agent_popup_name[33],agent_popup_computer[25];
+static const lv_area_t agent_popup_area={8,99,211,197};
 typedef struct {
     uint32_t panel,edge,ink,muted,tone[4],fill[4];
 } agent_popup_palette_t;
@@ -33,6 +33,14 @@ static void agent_popup_draw(lv_event_t *event) {
     text.font=&lv_font_montserrat_20;text.text=symbols[kind];text.text_static=1;
     text.color=lv_color_hex(colors->tone[kind]);text.align=LV_TEXT_ALIGN_CENTER;
     const lv_area_t symbol={21,146,52,171};lv_draw_label(layer,&text,&symbol);
+    if(agent_popup_computer[0]) {
+        char computer[25];snprintf(computer,sizeof(computer),"%s",agent_popup_computer);
+        lv_point_t width;lv_text_get_size(&width,computer,&lv_font_montserrat_14,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+        size_t count=strlen(computer);
+        while(width.x>176 && count>3){computer[--count]=0;memcpy(computer+count-3,"...",3);lv_text_get_size(&width,computer,&lv_font_montserrat_14,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);}
+        text.font=&lv_font_montserrat_14;text.text=computer;text.text_static=0;text.color=lv_color_hex(colors->muted);
+        const lv_area_t computer_area={21,108,197,129};lv_draw_label(layer,&text,&computer_area);
+    }
     char fitted[33];snprintf(fitted,sizeof(fitted),"%s",agent_popup_name);
     lv_point_t extent;lv_text_get_size(&extent,fitted,&numbers16,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
     size_t length=strlen(fitted);
@@ -42,16 +50,17 @@ static void agent_popup_draw(lv_event_t *event) {
     }
     text.font=&numbers16;text.text=fitted;text.text_static=0;text.color=lv_color_hex(colors->muted);
     text.align=LV_TEXT_ALIGN_LEFT;
-    const lv_area_t source={64,129,197,150};lv_draw_label(layer,&text,&source);
+    const lv_area_t source={64,134,197,155};lv_draw_label(layer,&text,&source);
     text.font=&body;text.text=vibe_agent_action(kind);text.color=lv_color_hex(colors->ink);text.letter_space=-1;
-    const lv_area_t action={64,153,201,180};lv_draw_label(layer,&text,&action);
+    const lv_area_t action={64,158,201,185};lv_draw_label(layer,&text,&action);
 }
 static void agent_popup_refresh(const vibe_model_t *m,const vibe_status_t *s) {
     unsigned next=s->agent_alert.visible && !m->recording && m->page!=V_PROVISION
         ? 1U|((unsigned)s->agent_alert.active.kind<<1)|((unsigned)s->agent_alert.active.agent<<4) : 0;
     const char *name=s->agent_alert.active.agent==7?s->agent_alert.active.name:vibe_agent_name(s->agent_alert.active.agent);
-    if (agent_popup_state!=next || (next && strcmp(agent_popup_name,name))) {
+    if (agent_popup_state!=next || (next && (strcmp(agent_popup_name,name) || strcmp(agent_popup_computer,s->agent_alert.active.computer_name)))) {
         snprintf(agent_popup_name,sizeof(agent_popup_name),"%s",name);
+        snprintf(agent_popup_computer,sizeof(agent_popup_computer),"%s",s->agent_alert.active.computer_name);
         agent_popup_state=next;
         lv_obj_invalidate_area(screen,&agent_popup_area);
     }

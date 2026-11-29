@@ -9,6 +9,10 @@ xcrun swiftc -swift-version 5 -Onone \
     "${root}/macos/app/DeviceDiscovery.swift" \
     "${root}/macos/app/TransportPolicy.swift" \
     "${root}/macos/app/Shortcut.swift" \
+    "${root}/macos/app/ComputerSwitch.swift" \
+    "${root}/macos/app/ComputerSwitchHotKey.swift" \
+    "${root}/macos/app/ConnectionPresentation.swift" \
+    "${root}/macos/app/ComputerSwitchTests.swift" \
     "${root}/macos/app/VoiceProtocol.swift" \
     "${root}/macos/app/VoiceFeedback.swift" \
     "${root}/macos/app/VoiceFeedbackTests.swift" \
@@ -34,3 +38,11 @@ xcrun swiftc -swift-version 5 -Onone \
     "${root}/macos/voice-bench/VoiceBenchPlan.swift" \
     "${root}/tests/macos/voice-bench/main.swift" -o "${output}/bench-plan-tests"
 "${output}/bench-plan-tests"
+xcrun swiftc -swift-version 5 -Onone \
+    "${root}/macos/app/PairingStore.swift" \
+    "${root}/macos/app/PowerDiagnostics.swift" \
+    "${root}/macos/app/PowerDiagnosticsTests.swift" \
+    "${root}/macos/app/PowerHistory.swift" \
+    "${root}/macos/app/PowerHistoryTests.swift" \
+    "${root}/tests/macos/power/main.swift" -o "${output}/power-tests"
+"${output}/power-tests"

@@ -1,4 +1,5 @@
 #include "input_gate.h"
+#include "input_handover.h"
 #include "connection_request.h"
 #include <assert.h>
 #include <stdio.h>
@@ -12,6 +13,33 @@ static vibe_input_result_t release(vibe_prompt_input_t *g,vibe_key_t key,bool li
     return vibe_prompt_input_event(g,key,V_RELEASE,lit,frame);
 }
 int main(void) {
+    vibe_input_handover_t handover={0};
+    for (unsigned cycle=0;cycle<10000;cycle++) {
+        assert(vibe_input_queue_idle(&handover));
+        vibe_input_observe(&handover,V_DOWN,V_PRESS);
+        uint32_t press_epoch=vibe_input_capture(&handover);
+        vibe_input_observe(&handover,V_DOWN,V_RELEASE);
+        uint32_t release_epoch=vibe_input_capture(&handover);
+        assert(!vibe_input_queue_idle(&handover)); /* Even a completed queued tap is busy. */
+        vibe_input_freeze(&handover,true);vibe_input_freeze(&handover,true);
+        vibe_input_freeze(&handover,false);
+        vibe_input_delivered(&handover);
+        assert(vibe_input_handover_consume(&handover,V_DOWN,V_PRESS,press_epoch));
+        vibe_input_delivered(&handover);
+        assert(vibe_input_handover_consume(&handover,V_DOWN,V_RELEASE,release_epoch));
+        assert(vibe_input_queue_idle(&handover));
+        vibe_input_freeze(&handover,true);
+        press_epoch=vibe_input_capture(&handover);
+        vibe_input_delivered(&handover);
+        assert(vibe_input_handover_consume(&handover,V_UP,V_PRESS,press_epoch));
+        vibe_input_freeze(&handover,false);
+        release_epoch=vibe_input_capture(&handover);vibe_input_delivered(&handover);
+        assert(vibe_input_handover_consume(&handover,V_UP,V_LONG,release_epoch));
+        assert(vibe_input_handover_consume(&handover,V_UP,V_RELEASE,release_epoch));
+        assert(!vibe_input_handover_consume(&handover,V_UP,V_PRESS,release_epoch));
+        assert(!vibe_input_handover_consume(&handover,V_UP,V_RELEASE,release_epoch));
+        assert(!handover.consumed && vibe_input_queue_idle(&handover));
+    }
     vibe_enter_intent_t intent={0};
     for (unsigned i=0;i<1000;i++) {
         uint64_t now=100+i*1000;

@@ -14,6 +14,7 @@ static vibe_voice_counters_t totals;
 static uint64_t next_service;
 static bool activity;
 static vibe_voice_mode_t wire_mode=V_VOICE_STREAM;
+static bool require_ready;
 /* The sole network worker owns this in-flight copy. */
 static uint8_t body[VIBE_VOICE_BODY];
 
@@ -25,7 +26,7 @@ esp_err_t vibe_voice_uplink_init(vibe_voice_uplink_ports_t value) {
     return ESP_OK;
 }
 
-unsigned vibe_voice_begin(uint64_t session,uint32_t owner,vibe_voice_mode_t mode,bool feedback) {
+unsigned vibe_voice_begin(uint64_t session,uint32_t owner,vibe_voice_mode_t mode,bool feedback,bool handshake) {
     if (!mutex || !session || !owner || mode<V_VOICE_LEGACY || mode>V_VOICE_STREAM || owner!=ports.owner()) return 0;
     xSemaphoreTake(mutex,portMAX_DELAY);
     if (!tx.slots) {
@@ -39,6 +40,7 @@ unsigned vibe_voice_begin(uint64_t session,uint32_t owner,vibe_voice_mode_t mode
         totals.history=capacity;totals.retention=tx.retention_ms;
     }
     wire_mode=mode;
+    require_ready=handshake && mode!=V_VOICE_LEGACY;
     xSemaphoreGive(mutex);
     if (capacity) vibe_ble_probe_recording(true);
     return capacity;
@@ -143,12 +145,13 @@ void vibe_voice_uplink_service(bool may_transmit) {
         tx=(vibe_voice_tx_t){0};
     }
     bool active=tx.slots && !tx.cancelled;
+    bool receiver_ready=!require_ready || tx.ready;
     xSemaphoreGive(mutex);
     if (active!=activity) {
         activity=active;
         if (ports.activity) ports.activity(active);
     }
-    if (!may_transmit) return;
+    if (!may_transmit || !receiver_ready) return;
 
     /* At most one send per leg per turn. Failed notifications back off instead
      * of consuming every loop while lwIP/control/credit events need service. */
@@ -162,7 +165,8 @@ void vibe_voice_uplink_service(bool may_transmit) {
         unsigned expired=tx.expired;
         /* Capture can advance during another carrier's stack call. Sample
          * under the ring lock so fresh sibling copies cannot appear future-dated. */
-        bool ready=wire_mode==mode && vibe_voice_tx_take(&tx,leg,vibe_now(),body,&ticket);
+        bool ready=wire_mode==mode && (!require_ready || tx.ready) &&
+            vibe_voice_tx_take(&tx,leg,vibe_now(),body,&ticket);
         totals.expired+=tx.expired-expired;
         xSemaphoreGive(mutex);
         if (!ready) continue;

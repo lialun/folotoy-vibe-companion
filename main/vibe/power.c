@@ -45,10 +45,20 @@ void vibe_power_screen(bool awake) {
     vibe_power_stats_screen(&stats, awake, esp_timer_get_time());
     portEXIT_CRITICAL(&stats_mux);
 }
+void vibe_power_voice(uint64_t began_ms, uint64_t captured_ms) {
+    portENTER_CRITICAL(&stats_mux);
+    vibe_power_stats_voice(&stats,began_ms*1000,captured_ms*1000,esp_timer_get_time());
+    portEXIT_CRITICAL(&stats_mux);
+}
+void vibe_power_radio(bool active) {
+    portENTER_CRITICAL(&stats_mux);
+    vibe_power_stats_radio(&stats,active,esp_timer_get_time());
+    portEXIT_CRITICAL(&stats_mux);
+}
 
 /* Compress the SDK's lock dump on demand. Keep lock acquisition history, but
  * omit headings/mode tables. No private lock layout or persistent log buffer. */
-typedef struct { char line[160], text[768]; unsigned used, written; bool truncated; } lock_text_t;
+typedef struct { char line[160], text[640]; unsigned used, written; bool truncated; } lock_text_t;
 static int lock_write(void *cookie, const char *bytes, int length) {
     lock_text_t *s = cookie;
     for (int i=0; i<length; ++i) {
@@ -82,16 +92,23 @@ cJSON *vibe_power_reply(const char *id, bool reset) {
     uint64_t now=esp_timer_get_time();
     portENTER_CRITICAL(&stats_mux);
     if (reset) {
-        bool blank=stats.blank;
-        stats=(vibe_power_stats_t){.started_us=now,.blank=blank,.blank_since_us=now};
+        bool blank=stats.blank,radio=stats.radio;
+        stats=(vibe_power_stats_t){.started_us=now,.blank=blank,.blank_since_us=now,
+                                 .radio=radio,.radio_since_us=now};
     }
     vibe_power_stats_t s=stats;
     portEXIT_CRITICAL(&stats_mux);
     if (s.blank && now>=s.blank_since_us) s.blank_us+=now-s.blank_since_us;
+    if (s.radio && now>=s.radio_since_us) s.radio_us+=now-s.radio_since_us;
     cJSON *o=cJSON_CreateObject();
     if (!o) return NULL;
     cJSON_AddStringToObject(o,"event","power.reply"); cJSON_AddStringToObject(o,"id",id);
     cJSON_AddNumberToObject(o,"elapsed_ms",(now-s.started_us)/1000);
+    cJSON_AddNumberToObject(o,"uptime_ms",now/1000);
+    cJSON_AddNumberToObject(o,"voice_ms",s.voice_us/1000);
+    cJSON_AddNumberToObject(o,"voice_sessions",s.voice_sessions);
+    cJSON_AddNumberToObject(o,"last_voice_ms",s.last_voice_us/1000);
+    cJSON_AddNumberToObject(o,"radio_ms",s.radio_us/1000);
     cJSON_AddNumberToObject(o,"sleep_ms",s.sleep_us/1000);
     cJSON_AddNumberToObject(o,"blank_ms",s.blank_us/1000);
     cJSON_AddNumberToObject(o,"blank_sleep_ms",s.blank_sleep_us/1000);
