@@ -90,10 +90,10 @@ agent-notify、agent-notify-dsh 与 PeonPing 的 MIT 许可保留于 `licenses/`
 | [社区封面](brand/vibe-companion-cover.png) | 1200 × 1600 PNG | 突出语音、额度和任务提醒的竖版封面。 |
 | [桌面端](brand/vibe-companion-desktop.png) | 1600 × 1480 PNG | 使用代表性状态离屏渲染生产版本的连接与语音 SwiftUI 组件。 |
 | [额度展示](brand/vibe-companion-quotas.png) | 1600 × 900 PNG | Codex、Claude Code、OpenCode Go 通用额度卡片；数字为宣传排版示例。 |
-| [连接说明](brand/vibe-companion-connect.png) | 1600 × 900 PNG | 蓝牙／Wi-Fi 发现与设备确认流程。 |
+| [连接说明](brand/vibe-companion-connect.png) | 1600 × 900 PNG | 家里／公司接续、双电脑快捷切换与蓝牙／Wi-Fi 连接方式。 |
 | [社区桌面端图](brand/folotoy-desktop.png) | 1200 × 1600 PNG | 竖版桌面 App 展示。 |
 | [社区额度图](brand/folotoy-quotas.png) | 1200 × 1600 PNG | 分别展示独立额度窗口的竖图。 |
-| [社区连接图](brand/folotoy-connect.png) | 1200 × 1600 PNG | 竖版连接指引。 |
+| [社区连接图](brand/folotoy-connect.png) | 1200 × 1600 PNG | 竖版多电脑切换与企业网络连接介绍。 |
 | [设备界面](brand/vibe-companion-screens.png) | 3200 × 1200 PNG | 保留的早期功能展示。 |
 | [真实固件渲染](brand/vibe-companion-screens-actual.png) | 1600 × 600 PNG | 保留的未经修改的 240 × 320 渲染参考帧。 |
 | [桌面端 Agent 接入](brand/vibe-companion-desktop-agents.png) | 980 × 1100 pt，2× PNG | 保留的生产 Agent 界面，使用代表性安装状态。 |

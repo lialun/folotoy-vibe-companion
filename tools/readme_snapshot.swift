@@ -16,7 +16,7 @@ struct ReadmeSnapshot {
         let model = AppModel(preview: true)
         model.state=ConnectionState(message:"已连接",device:"artwork-6bac",paired:true,connected:true,
             devices:[DiscoveredDevice(id:"artwork-6bac",endpoint:sockaddr_in(),paired:true,busy:false,selection:false,seen:Date(),bleID:UUID(),bleSeen:Date(),wifiSeen:Date())],
-            wifiConnected:true,bleConnected:true,permission:true,audio:true)
+            wifiConnected:true,bleConnected:true,phase:.connected,permission:true,audio:true)
         model.shortcut="ctrl+shift+v"
         model.settings.radio_list_version = 1
         model.radioStations = [0, 1, 2, 8, 10, 13].map { RadioStation.presets[$0] }

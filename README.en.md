@@ -4,11 +4,25 @@
 
 **Voice input. AI quota management. Your own Vibe companion.**
 
-**A major voice-stability upgrade for both dual-link and single-link input.**
+**One companion, multiple computers. Reconnect between home and work, switch quickly at your desk, and choose Wi-Fi or Bluetooth for your network.**
 
 ![Vibe Companion: voice input and AI quotas](assets/brand/vibe-companion-hero.png)
 
 Bring remaining allowances and task alerts from everyday Agents such as Codex, Claude Code and OpenCode Go to AI Passport beside you. Express ideas with voice input and keep quotas and task status in view, so you can focus on the work in front of you.
+
+## One companion for your multi-computer workflow
+
+Use a computer at home, another at work, or two side by side. Vibe Companion remembers up to four paired computers with independent authorizations. Confirm each once; another approved computer can reconnect when the current session is released.
+
+Press **Control + Option + K** on the computer you want to use to switch input there. Customize the shortcut or use the menu bar/app. Paired computers need no further device confirmation. A brief desktop notice and device wake-up confirm the switch while your input cursor stays in place.
+
+Other paired computers can send Agent alerts too, with the source computer named on each notice. Alerts wait through recording and audio drain. Manage computer names, alert permissions and pairings under Device settings > Paired computers.
+
+## Wi-Fi and Bluetooth for the way you work
+
+Choose a connection for your home network, office LAN or a corporate environment where the device cannot join Wi-Fi. **Connect directly over Bluetooth when the device cannot use company Wi-Fi**, with voice input, Enter, Agent alerts and radio.
+
+Either link supports full device communication. Connect both for complementary voice delivery. The device connection is separate from the computer's internet access, which supplies online speech recognition, radio and quota services.
 
 ## Two links working together, so you can keep speaking
 
@@ -31,7 +45,8 @@ Discover and connect devices, configure voice input, integrate Agents and adjust
 | --- | --- |
 | More natural input | Use your voice to enter ideas on your computer and reduce long stretches of typing. |
 | More continuous speech | Wi-Fi and Bluetooth back each other up, reducing the impact of brief packet loss or a single-link disconnection. |
-| Less checking, timely alerts | The device lights up when a task finishes, needs approval or asks a question. |
+| Easier multi-computer work | Reconnect between home and work, or switch two computers with a shortcut. |
+| Less checking, timely alerts | Paired computers can send alerts identifying the source computer. |
 | Allowances at a glance | See remaining allowances and reset times from your everyday Agents, updated automatically. |
 | A fit for your workflow | Set up built-in integrations with a click, or connect your own Agent for alerts and quotas. |
 

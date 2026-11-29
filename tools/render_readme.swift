@@ -190,8 +190,8 @@ try canvas(width:1600,height:900,output:dest.appendingPathComponent("vibe-compan
     officialDevice(x:1110,y:162,width:405)
     card(NSRect(x:772,y:235,width:380,height:251),"Codex")
     card(NSRect(x:827,y:562,width:450,height:297),"Claude Code",true)
-    pill("配套桌面端 · 蓝牙 / Wi-Fi",x:68,y:728,width:550,size:27)
-    text("适配多种使用环境。",x:70,y:807,width:700,size:25,ink:muted)
+    pill("多电脑切换 · 蓝牙 / Wi-Fi",x:68,y:728,width:550,size:27)
+    text("家里与公司接续，两台电脑快捷切换。",x:70,y:807,width:700,size:25,ink:muted)
 }
 try canvas(width:1200,height:1600,output:dest.appendingPathComponent("vibe-companion-cover.png"),scale:1) {
     background(1200,1600);brand(72,63,82)
@@ -201,7 +201,7 @@ try canvas(width:1200,height:1600,output:dest.appendingPathComponent("vibe-compa
     rounded(NSRect(x:170,y:1380,width:860,height:104),radius:30,fill:0xD2EBC8)
     symbol("checkmark.circle.fill",x:202,y:1409,width:43,height:43,ink:green)
     text("Claude Code · 任务已完成",x:270,y:1408,width:720,size:40,weight:.medium,ink:ink)
-    text("配套桌面端 · 蓝牙 / Wi-Fi",x:82,y:1514,width:1050,size:42,weight:.semibold,ink:green)
+    text("多电脑切换 · 蓝牙 / Wi-Fi",x:82,y:1514,width:1050,size:42,weight:.semibold,ink:green)
 }
 try canvas(width:1600,height:900,output:dest.appendingPathComponent("vibe-companion-quotas.png"),scale:1) {
     background(1600,900)
@@ -214,9 +214,9 @@ try canvas(width:1600,height:900,output:dest.appendingPathComponent("vibe-compan
 }
 try canvas(width:1600,height:900,output:dest.appendingPathComponent("vibe-companion-connect.png"),scale:1) {
     background(1600,900)
-    text("蓝牙与 Wi-Fi，适配你的使用环境。",x:70,y:65,width:1460,size:64,weight:.semibold,ink:ink)
-    let titles=["选蓝牙或 Wi-Fi","电脑点击连接","设备按键确认"]
-    let subs=["选择适合自己的方式","找到与你设备相同的尾号","看到电脑名称后确认"]
+    text("一台伴侣，多台电脑。",x:70,y:65,width:1460,size:64,weight:.semibold,ink:ink)
+    let titles=["家里与公司","两台电脑一起用","Wi-Fi 或蓝牙"]
+    let subs=["首次确认，之后自动接续","在哪台按快捷键，就切到哪台","公司网络受限，也能蓝牙直连"]
     for i in 0..<3 {
         let x=CGFloat(74+i*504)
         rounded(NSRect(x:x,y:261,width:445,height:362),radius:36,fill:0xFFFFFF)
@@ -224,7 +224,7 @@ try canvas(width:1600,height:900,output:dest.appendingPathComponent("vibe-compan
         text(titles[i],x:x+31,y:424,width:390,size:41,weight:.semibold,ink:ink)
         text(subs[i],x:x+32,y:512,width:390,size:25,ink:muted)
     }
-    text("发现设备 · 发起连接 · 设备确认",x:76,y:704,width:1460,size:38,weight:.medium,ink:green)
+    text("家里、公司、双电脑，切换都顺手。",x:76,y:704,width:1460,size:38,weight:.medium,ink:green)
     text("语音输入 · 额度管理 · 任务提醒 · 收音机",x:78,y:778,width:1450,size:29,ink:muted)
 }
 guard let desktopUI=NSImage(contentsOf:root.appendingPathComponent(".work/readme/frames/desktop-ui.png")) else{throw ArtworkError.image}
@@ -273,9 +273,9 @@ try canvas(width:1200,height:1600,output:dest.appendingPathComponent("folotoy-qu
 }
 try canvas(width:1200,height:1600,output:dest.appendingPathComponent("folotoy-connect.png"),scale:1) {
     background(1200,1600);brand(72,61,72)
-    text("蓝牙与 Wi-Fi\n适配多种环境",x:72,y:215,width:1055,size:91,weight:.semibold,ink:ink,lineHeight:119)
-    let titles=["选择蓝牙或 Wi-Fi","电脑发起连接","设备按键确认"]
-    let descriptions=["选择适合自己的连接方式","在 App 中找到你的设备","确认电脑名称，完成连接"]
+    text("一台伴侣\n多台电脑",x:72,y:215,width:1055,size:115,weight:.semibold,ink:ink,lineHeight:139)
+    let titles=["家里与公司，自然接续","两台电脑，快捷切换","Wi-Fi 与蓝牙，灵活连接"]
+    let descriptions=["首次确认后，空闲时自动连接","在哪台电脑按快捷键，就切到哪台","企业网络受限，蓝牙直接连接电脑"]
     for i in 0..<3 {
         let y=CGFloat(520+i*240)
         rounded(NSRect(x:72,y:y,width:1056,height:200),radius:30,fill:0xFFFFFF)
@@ -284,7 +284,7 @@ try canvas(width:1200,height:1600,output:dest.appendingPathComponent("folotoy-co
         text(descriptions[i],x:292,y:y+117,width:790,size:33,ink:muted)
     }
     text("语音输入 · 额度管理 · 任务提醒",x:77,y:1337,width:1050,size:36,ink:muted)
-    text("连接设备，开启你的 Vibe 伴侣。",x:76,y:1437,width:1050,size:43,weight:.medium,ink:green)
+    text("多电脑任务提醒，也能集中到一处。",x:76,y:1437,width:1050,size:43,weight:.medium,ink:green)
 }
 guard let cover=NSImage(contentsOf:dest.appendingPathComponent("vibe-companion-cover.png")) else{throw ArtworkError.image}
 try canvas(width:1200,height:720,output:root.appendingPathComponent(".work/readme/folotoy-thumbnail-review.png"),scale:1) {

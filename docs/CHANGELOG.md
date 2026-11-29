@@ -12,6 +12,15 @@
 
 ## Unreleased
 
+## v1.0.3 - 2026-11-29
+
+- Strengthen home/work reconnection and quick handover between paired computers using a configurable global shortcut, menu bar or app, without another device confirmation.
+- Show a brief click-through desktop notice and wake the device after handover; protect the existing input session while busy.
+- Accept Agent alerts from paired computers outside the current input session, identify their source, and defer alerts through recording and audio drain.
+- Add authoritative paired-computer management for names, per-computer alert permissions and removal, migrating existing credentials to the extended registry.
+- Apply streaming BLE parameters only to the current input computer, retain idle parameters for alert observers, and improve microphone retention during voice preparation.
+- Add voice/radio usage time and battery history to standby diagnostics, with clearer offline and handover-waiting presentation.
+
 ## v1.0.2 - 2026-11-27
 
 - Remember up to four independently approved computers and automatically reconnect when the current session is released, without taking over an active computer.

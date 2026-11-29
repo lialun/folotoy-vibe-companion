@@ -95,10 +95,10 @@ MIT notices for agent-notify, agent-notify-dsh and PeonPing are retained in `lic
 | [Community cover](brand/vibe-companion-cover.png) | 1200 × 1600 PNG | Portrait product cover focused on voice, quotas and task alerts. |
 | [Desktop app](brand/vibe-companion-desktop.png) | 1600 × 1480 PNG | Production connection/voice SwiftUI components rendered offscreen with representative state. |
 | [Quota overview](brand/vibe-companion-quotas.png) | 1600 × 900 PNG | Generic quota cards for Codex, Claude Code and OpenCode Go. Figures are artwork examples. |
-| [Connection overview](brand/vibe-companion-connect.png) | 1600 × 900 PNG | Bluetooth/Wi-Fi discovery and device approval flow. |
+| [Connection overview](brand/vibe-companion-connect.png) | 1600 × 900 PNG | Home/work reconnection, two-computer quick switching and Wi-Fi/Bluetooth connectivity. |
 | [Community desktop image](brand/folotoy-desktop.png) | 1200 × 1600 PNG | Portrait desktop-app presentation. |
 | [Community quota image](brand/folotoy-quotas.png) | 1200 × 1600 PNG | Portrait quota presentation with independent windows. |
-| [Community connection image](brand/folotoy-connect.png) | 1200 × 1600 PNG | Portrait connection guide. |
+| [Community connection image](brand/folotoy-connect.png) | 1200 × 1600 PNG | Portrait multi-computer and corporate-network connectivity overview. |
 | [Device screens](brand/vibe-companion-screens.png) | 3200 × 1200 PNG | Retained earlier feature gallery. |
 | [Actual firmware frames](brand/vibe-companion-screens-actual.png) | 1600 × 600 PNG | Retained unmodified 240 × 320 renderer reference frames. |
 | [Desktop Agent integrations](brand/vibe-companion-desktop-agents.png) | 980 × 1100 pt, 2× PNG | Retained production Agent view with representative installation states. |

@@ -1,41 +1,45 @@
 [简体中文](community-copy.zh_CN.md) · **English**
 
-# Vibe Companion · Voice & AI quotas
+# Vibe Companion · Voice & AI quotas across computers
 
 ## Overview
 
-Remember up to four approved computers and reconnect automatically when the device becomes available. Keep an active computer connected, or confirm an immediate handover on the device when moving between home and work.
+One Vibe Companion for home, work and your multi-computer workflow. Paired computers reconnect as the device becomes available. When two computers are working side by side, press a shortcut on the one you want to use and move voice input there.
 
-Voice input. AI quota management. Your own Vibe companion. A companion desktop app makes device connections, voice setup and Agent integrations easy to manage.
+Wi-Fi and Bluetooth both carry voice, keys and alerts. Choose the connection that fits your home or office. When the device cannot join corporate Wi-Fi, connect directly to the computer over Bluetooth for voice input, Enter, task alerts and radio.
 
-A major voice-stability upgrade makes input steadier across a wider range of network conditions. Wi-Fi and Bluetooth work together for steadier, more continuous voice input. Both links carry your voice while the computer merges audio and removes duplicate copies. One can fill gaps left by the other, and a usable surviving link can continue carrying speech after a disconnection. Single-link use also benefits from short audio history and missing-block repair.
+When both links are available, Wi-Fi and Bluetooth carry voice together while the computer merges audio and removes duplicates. One can fill gaps left by the other for steadier, more continuous expression.
 
-Bring remaining allowances and task alerts from everyday Agents such as Codex, Claude Code and OpenCode Go to AI Passport beside you. See allowances, reset times and task status at a glance.
+Bring remaining allowances and task alerts from everyday Agents such as Codex, Claude Code and OpenCode Go to the small screen beside you. Multiple paired computers can send alerts, with the source computer identified on each notice. Alerts wait during voice input so you can keep speaking.
 
-Express your ideas naturally with voice input. The device lights up when a task finishes, needs approval or asks a question, so you spend less time checking chat windows.
+The companion desktop app brings connections, voice setup, paired-computer management and Agent integration together. Set up built-in Agents with a click, or connect your own Agent to fit your workflow.
 
-Bluetooth and Wi-Fi fit a variety of environments. Set up built-in Agent integrations with a click, or connect your own Agent to make the companion part of your workflow.
-
-Focus with a Pomodoro timer, take a break with radio, and keep the weather close. Make it your desk companion for work and everyday life.
+Focus with a Pomodoro timer, check the weather, or take a break with radio. Voice input. AI quota management. Your own Vibe companion.
 
 ## Instructions
 
-1. Flash the firmware, then install and open the matching Vibe Companion desktop app: https://github.com/lialun/folotoy-vibe-companion/releases/latest
-2. Choose Bluetooth or Wi-Fi, click Connect for the device in the app, and confirm the computer name on the device.
-3. Enable the features you need: install integrations under Agent alerts and follow the app's voice-input setup. For your own Agent, copy the Connect your own Agent prompt to integrate alerts and quota callbacks.
+1. Flash the firmware and install/open the matching Vibe Companion desktop app: https://github.com/lialun/folotoy-vibe-companion/releases/latest
+2. Choose Bluetooth or Wi-Fi, click Connect in the app, and confirm the computer name on the device for its first connection. Approve each computer once, up to four computers.
+3. Install the integrations you need under Agent alerts. Follow the app's guide for voice input. To connect your own Agent, copy the Connect your own Agent prompt for alerts and quota callbacks.
 
-Wi-Fi setup: open Functions → Device settings → Wi-Fi on the device. Join the Vibe-Setup hotspot shown on its screen from your phone. Wait for the setup page; if it has not appeared after 10 seconds, open http://192.168.4.1/ in a browser. Refresh the network list, select a network and save. The page shows connection progress and the device returns Home when connected. Reopen this page to change networks. Wi-Fi requires a mutually reachable local network; Bluetooth connects directly to the computer. Bluetooth temporarily disconnects during Wi-Fi setup and resumes when setup completes or closes.
+Multiple computers: after the current computer quits or releases its connection, another paired computer can reconnect. To switch between two active computers, press Control + Option + K on the destination computer, or choose Switch to this Mac in its menu bar/app. Change the shortcut in the app. Previously approved computers need no further device confirmation. Wait until voice and settings operations finish before switching.
 
-Approve each computer once on the device, up to four computers. Another approved computer reconnects automatically after the current computer quits or its session expires and is released. To switch while the current computer is still active, click Connect in the other app and confirm on the device.
+Pairing management: on the current input computer, open Device settings > Paired computers to rename computers, enable or disable each computer's Agent alerts, or remove a pairing. Other paired computers can also send alerts; notices identify their source. Alerts wait during recording and trailing-audio delivery.
 
-On Home, use the upper button for voice input and the lower button for Enter. Other pages show actions beside their physical buttons. Except for Home voice and Enter, the first gesture on a dark screen only wakes it.
+Bluetooth connects directly to the computer. For Wi-Fi, open Functions > Device settings > Wi-Fi on the device and join its displayed Vibe-Setup hotspot from your phone. If no setup page appears after 10 seconds, open http://192.168.4.1/ in a browser. Select a network and save; the device returns Home when connected. Wi-Fi requires a mutually reachable LAN. Bluetooth temporarily disconnects during Wi-Fi setup and resumes when setup completes or closes.
 
-Keep the computer awake and the app running. Input-method recognition, radio and online quotas may require internet access on the computer. Quotas use existing Agent logins and plans; expired observations disappear automatically.
+On Home, the upper button starts voice input and the lower button sends Enter. Other pages show actions beside their physical buttons. Except for Home voice and Enter, the first gesture on a dark screen only wakes it.
 
-Update both desktop app and firmware. A full flash may reset device settings and pairing. A desktop update may require refreshing Accessibility permission.
+Keep the computer awake and the app running. Input-method recognition, radio and online quotas may require internet access on the computer. Quotas use existing Agent logins and plans; expired data disappears automatically.
+
+Update both the desktop app and firmware. A full flash may reset device settings and pairing. A desktop update may require refreshing Accessibility permission.
 
 ## Changes
 
-v1.0.2
+v1.0.3
 
-Remember up to four computers, reconnect when available, and confirm immediate handovers on the device. Fix hotspot setup-page loading failures, show clear Wi-Fi connection progress, and simplify confirmation and audio-driver labels. Update both the desktop app and firmware.
+Strengthen automatic reconnection between home and work and quick switching between two active computers. Use a configurable shortcut, the menu bar or Switch to this Mac without another device confirmation for paired computers. A lightweight desktop notice and device wake-up make handovers clear.
+
+Wi-Fi and Bluetooth both support voice input, Enter, alerts and radio; both links can work together for voice delivery. Bluetooth connects directly when the device cannot join corporate Wi-Fi, fitting different network environments.
+
+Add Agent alerts from multiple paired computers, including those not controlling input, with source computer names. Keep recording and trailing audio first. Manage paired computer names, alert permissions and removal in the app. Improve short-recording startup and standby usage history. Update every desktop app and the device firmware together.
