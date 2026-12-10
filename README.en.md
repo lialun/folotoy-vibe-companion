@@ -2,7 +2,7 @@
 
 # Vibe Companion
 
-**Voice input. AI quota management. Your own Vibe companion.**
+**Voice input, Agent alerts and quota management, with quick switching between Macs.**
 
 **One companion, multiple computers. Reconnect between home and work, switch quickly at your desk, and choose Wi-Fi or Bluetooth for your network.**
 
@@ -59,7 +59,9 @@ Discover and connect devices, configure voice input, integrate Agents and adjust
 | Codex | Completion, approval, supported tool questions | Reuses the existing login and available allowance windows |
 | Claude Code | Completion, approval, questions | Five-hour and weekly allowances from status-line callbacks |
 | OpenCode | Completion, approval, questions, failure | Go five-hour, weekly and monthly allowances |
-| DeepSeek Harness, ZCode, Gemini CLI, Qwen Code | Built-in integrations; see event coverage | Real quota data can be added through custom callbacks |
+| Antigravity | IDE/CLI alerts; see event coverage | Independent quota polling with the existing login |
+| DeepSeek Harness | Completion, approval, questions | Original-currency balances from the native account or existing API key |
+| ZCode, Gemini CLI, Qwen Code | Built-in integrations; see event coverage | Real quota data through a query-capable adapter |
 | Your own Agent | Task events through local callbacks | Percentages, multiple windows, model quotas or monetary balances |
 
 Install built-in integrations in the desktop app and reuse your existing Agent login. To connect your own Agent, copy the app's prompt and let your coding Agent add alert and quota callbacks.
@@ -71,7 +73,7 @@ Focus with a Pomodoro timer, browse weather or enjoy the radio. Radio pauses for
 
 ## Start in three steps
 
-1. **Install.** Flash firmware from the [FoloToy play page](https://ai-passport.folotoy.cn/plays/2174/) and download the desktop app from [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases).
+1. **Upgrade both sides.** Install the latest firmware from the [FoloToy play page](https://ai-passport.folotoy.cn/plays/2174/) and upgrade the [desktop app](https://github.com/lialun/folotoy-vibe-companion/releases) on every Mac to the latest version together.
 2. **Connect.** Choose Bluetooth or Wi-Fi, click Connect in the app, and confirm on the device.
 3. **Enable.** Install Agent integrations. Follow the app's guide for voice input, audio and shortcut setup.
 

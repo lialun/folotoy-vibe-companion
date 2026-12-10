@@ -94,9 +94,13 @@ agent-notify、agent-notify-dsh 与 PeonPing 的 MIT 许可保留于 `licenses/`
 | [社区桌面端图](brand/folotoy-desktop.png) | 1200 × 1600 PNG | 竖版桌面 App 展示。 |
 | [社区额度图](brand/folotoy-quotas.png) | 1200 × 1600 PNG | 分别展示独立额度窗口的竖图。 |
 | [社区连接图](brand/folotoy-connect.png) | 1200 × 1600 PNG | 竖版多电脑切换与企业网络连接介绍。 |
+| [v1.0.4 核心卖点图](brand/vibe-companion-core-features-v104.png) | 1200 × 1600 PNG | 发布封面：多电脑切换、双链路互补与 Agent 额度示例。[可编辑 SVG](brand/vibe-companion-core-features-v104.svg)。 |
+| [v1.0.4 双链路说明图](brand/vibe-companion-dual-link-v104.png) | 1200 × 1600 PNG | 发布详情图：双路可用、Wi-Fi 短暂丢包与蓝牙独立连接。[可编辑 SVG](brand/vibe-companion-dual-link-v104.svg)。 |
 | [设备界面](brand/vibe-companion-screens.png) | 3200 × 1200 PNG | 保留的早期功能展示。 |
 | [真实固件渲染](brand/vibe-companion-screens-actual.png) | 1600 × 600 PNG | 保留的未经修改的 240 × 320 渲染参考帧。 |
 | [桌面端 Agent 接入](brand/vibe-companion-desktop-agents.png) | 980 × 1100 pt，2× PNG | 保留的生产 Agent 界面，使用代表性安装状态。 |
+
+v1.0.4 发布图片由原生 SVG 图形构成，通过 macOS 原生 SVG 渲染器导出 PNG，沿用项目标识和配色，适用项目 MIT 许可。图中使用示例数值，不含真实账户数据，也不是真机截图。SVG 保留为可编辑源文件；这些图片不进入固件内存预算。详见[发布审阅稿](../docs/vibe/publication.zh_CN.md)。
 
 在 macOS 解析固定版本 LVGL 依赖后重新生成：
 

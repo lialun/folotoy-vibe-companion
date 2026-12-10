@@ -99,9 +99,13 @@ MIT notices for agent-notify, agent-notify-dsh and PeonPing are retained in `lic
 | [Community desktop image](brand/folotoy-desktop.png) | 1200 × 1600 PNG | Portrait desktop-app presentation. |
 | [Community quota image](brand/folotoy-quotas.png) | 1200 × 1600 PNG | Portrait quota presentation with independent windows. |
 | [Community connection image](brand/folotoy-connect.png) | 1200 × 1600 PNG | Portrait multi-computer and corporate-network connectivity overview. |
+| [v1.0.4 core features](brand/vibe-companion-core-features-v104.png) | 1200 × 1600 PNG | Cover: computer switching, complementary links and Agent quota examples. [Editable SVG](brand/vibe-companion-core-features-v104.svg). |
+| [v1.0.4 dual-link explanation](brand/vibe-companion-dual-link-v104.png) | 1200 × 1600 PNG | Detail illustration: both links, brief Wi-Fi loss and Bluetooth-only use. [Editable SVG](brand/vibe-companion-dual-link-v104.svg). |
 | [Device screens](brand/vibe-companion-screens.png) | 3200 × 1200 PNG | Retained earlier feature gallery. |
 | [Actual firmware frames](brand/vibe-companion-screens-actual.png) | 1600 × 600 PNG | Retained unmodified 240 × 320 renderer reference frames. |
 | [Desktop Agent integrations](brand/vibe-companion-desktop-agents.png) | 980 × 1100 pt, 2× PNG | Retained production Agent view with representative installation states. |
+
+The v1.0.4 publication images are code-native SVG diagrams exported to PNG with the macOS native SVG renderer. They reuse the existing project mark and palette under the project MIT license, contain illustrative values rather than account data, and are not hardware screenshots. Retain the SVG as the editable source; these image files do not enter the firmware memory budget. See the [publication draft](../docs/vibe/publication.md).
 
 Regenerate on macOS after resolving the pinned managed LVGL component:
 

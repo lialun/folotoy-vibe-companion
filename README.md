@@ -2,7 +2,7 @@
 
 # Vibe 伴侣
 
-**语音输入 · 额度管理，你的自定义 Vibe 伴侣。**
+**语音输入 · Agent 提醒 · 额度管理 · 多电脑切换。**
 
 **一台伴侣，多台电脑。家里与公司接续，两台电脑快捷切换；Wi-Fi 与蓝牙适配不同网络环境。**
 
@@ -59,7 +59,9 @@ Wi-Fi 与蓝牙同时传输语音，电脑自动合并、去重。一条链路�
 | Codex | 完成、审批、支持工具 Hook 的提问 | 复用已有登录，展示账户提供的额度窗口 |
 | Claude Code | 完成、审批、提问 | 从状态栏回调采集五小时／每周额度 |
 | OpenCode | 完成、审批、提问、失败 | Go 套餐五小时／每周／每月额度 |
-| DeepSeek Harness、ZCode、Gemini CLI、Qwen Code | 支持内置提醒集成，事件范围见文档 | 可通过自定义回调接入真实额度 |
+| Antigravity | IDE／CLI 任务提醒，事件范围见文档 | 复用已有登录，独立定时查询额度 |
+| DeepSeek Harness | 完成、审批、提问 | 原生账户或已有 API Key 的独立币种余额 |
+| ZCode、Gemini CLI、Qwen Code | 支持内置提醒集成，事件范围见文档 | 可通过支持查询的适配器接入真实额度 |
 | 自己的 Agent | 支持本机回调的任务提醒 | 支持百分比、多个窗口、模型额度或金额余额 |
 
 在桌面端安装常用 Agent 集成，沿用已有登录。想接入自己的 Agent，复制 App 内的提示词交给大模型，完成提醒与额度回调适配。
@@ -71,7 +73,7 @@ Wi-Fi 与蓝牙同时传输语音，电脑自动合并、去重。一条链路�
 
 ## 三步开始
 
-1. **安装。** 从 [FoloToy 玩法页](https://ai-passport.folotoy.cn/plays/2174/) 刷入固件，从 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases) 下载桌面 App。
+1. **配套升级。** 从 [FoloToy 玩法页](https://ai-passport.folotoy.cn/plays/2174/) 安装最新版设备固件，同时将各台 Mac 的[桌面 App](https://github.com/lialun/folotoy-vibe-companion/releases) 升级至最新版。
 2. **连接。** 选择蓝牙或 Wi-Fi，在电脑点击设备“连接”，再在设备上按键确认。
 3. **开启。** 安装 Agent 集成；语音输入按 App 内引导完成音频和快捷键设置。
 

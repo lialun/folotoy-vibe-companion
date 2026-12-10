@@ -2,6 +2,8 @@
 
 # 在 Mac 安装 Vibe 伴侣
 
+**使用前必须同时安装最新版设备固件，并将各台 Mac 的 Vibe 伴侣桌面 App 升级到最新版。两端更新完成后再连接使用。**
+
 支持 **macOS 13+**，Apple Silicon 和 Intel 通用。从
 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest) 下载 DMG 或 ZIP。
 

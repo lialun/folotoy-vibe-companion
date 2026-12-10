@@ -12,6 +12,16 @@
 
 ## Unreleased
 
+## v1.0.4 - 2026-12-10
+
+- Refresh independently queryable Agent quotas on startup and every five minutes without a conversation prerequisite, with sleep/resume, failure backoff and uninstall cleanup.
+- Add Antigravity IDE/CLI quota collection and DeepSeek Harness balance reads using existing account credentials, preserving independent windows and currencies.
+- Expand per-Agent pagination for multiple quota metrics and balance cards, retaining observation expiry and complete-sample replacement.
+- Accept mixed-case Agent event UUIDs consistently across desktop and firmware so supported alerts are acknowledged and deduplicated correctly.
+- Reduce quota and diagnostic memory peaks by releasing requests promptly, compacting committed caches, formatting bounded replies and transferring outbound buffers without duplicate copies; improve Bluetooth control-buffer utilization.
+- Clean up owned quota/status-line subprocesses on timeout, cancellation and oversized output; update the custom-Agent prompt for independent polling.
+- Require upgrading the device firmware and every desktop app together. Reload existing Agent plugins/services after updating.
+
 ## v1.0.3 - 2026-11-29
 
 - Strengthen home/work reconnection and quick handover between paired computers using a configurable global shortcut, menu bar or app, without another device confirmation.
