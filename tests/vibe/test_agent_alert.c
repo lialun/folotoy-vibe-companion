@@ -45,6 +45,11 @@ int main(void) {
     assert(!vibe_agent_dismiss(&deferred) && deferred.count==1);
     assert(!vibe_agent_tick(&deferred,10000,true) && !deferred.count);
     assert(!strcmp(vibe_agent_name(3),"DSH"));
+    vibe_agent_alert_t agy={0};
+    assert(vibe_agent_push_named(&agy,201,7,0,"Antigravity",0,10000));
+    assert(vibe_agent_push_named(&agy,202,7,3,"Antigravity",0,10000));
+    assert(vibe_agent_tick(&agy,0,false) && !strcmp(agy.active.name,"Antigravity") && agy.active.kind==0);
+    assert(vibe_agent_tick(&agy,2000,false) && !strcmp(agy.active.name,"Antigravity") && agy.active.kind==3);
     assert(vibe_agent_hash("a")==vibe_agent_hash("a") && vibe_agent_hash("a")!=vibe_agent_hash("b"));
     vibe_agent_alert_t custom={0};
     assert(!vibe_agent_push_named(&custom,200,7,0,NULL,0,10000));

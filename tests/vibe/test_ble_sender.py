@@ -29,7 +29,9 @@ static uint8_t saved[247],received[1537];
 static bool pressure,tx_locked,wide_enabled,wide_pressure,small_live,wide_live,small_empty;
 static unsigned reports,mtu=247,notify_attempts,fail_notify_at,controls;
 static unsigned small_base,wide_base,small_held,wide_held;
-static bool retain_notifications;
+static bool retain_notifications,control_active;
+static unsigned control_used;
+static uint8_t control_received[1537];
 static bool ble_enabled=true,ready=true;
 static void *tx_mutex=(void*)1,*links_mutex=(void*)2;
 static uint8_t message_id;
@@ -84,7 +86,14 @@ static int ble_gatts_notify_custom(uint16_t h,uint16_t a,struct os_mbuf*b){
  assert(h==1&&a==20&&(b==&mb||b==&wide_mb)&&appended>7);
  ++notify_attempts;
  if(fail_notify_at==notify_attempts){os_mbuf_free_chain(b);return BLE_HS_ENOMEM;}
- if((saved[2]&1) && saved[7]==2){++controls;os_mbuf_free_chain(b);return 0;}
+ if(saved[2]&1)control_active=saved[7]==2;
+ if(control_active){
+  unsigned offset=saved[5]|saved[6]<<8;if(saved[2]&1)control_used=0;
+  assert(offset==control_used);memcpy(control_received+offset,saved+7,appended-7);control_used+=appended-7;
+  if(saved[2]&2){assert(control_used==(unsigned)(saved[3]|saved[4]<<8));++controls;control_active=false;}
+  if(retain_notifications){if(b==&mb)++small_held;else ++wide_held;}
+  os_mbuf_free_chain(b);return 0;
+ }
  unsigned offset=saved[5]|saved[6]<<8;
  if(saved[2]&1)assembled=0;
  assert(offset==assembled);memcpy(received+offset,saved+7,appended-7);assembled+=appended-7;
@@ -180,6 +189,19 @@ int main(void){
   assert(!vibe_ble_voice_submit(1,6,body,sizeof(body),session,reason==3?1:0));
   assert(notifications==6 && voice_cursor.message!=prefix_id && assembled==817);
  }
+ /* A multi-fragment station-list reply must use free wide-pool capacity
+  * when the small pool cannot finish it within the control send budget. */
+ retain_notifications=true;small_base=1;wide_base=9;small_held=wide_held=0;
+ wide_enabled=true;trailing=211;contention=0;clock_ms=0;fail_notify_at=0;
+ unsigned before_control=controls;
+ assert(!vibe_ble_send_to(1,2,body,sizeof(body)));
+ assert(controls==before_control+1 && control_used==sizeof(body)+1 && control_received[0]==2);
+ assert(!memcmp(control_received+1,body,sizeof(body)) && wide_held && clock_ms==0);
+ assert(small_base+1-small_held>=1 && wide_base+1-wide_held>=1 && !small_live && !wide_live);
+ /* Both pools exhausted: still bounded, with every attempted mbuf released. */
+ small_held=small_base;wide_held=wide_base;clock_ms=0;
+ assert(vibe_ble_send_to(1,2,body,sizeof(body))<0 && clock_ms==50 && !tx_locked);
+ assert(!small_live && !wide_live);
  puts("Production BLE sender: resumable credit pressure, nonce/link/age isolation, ATT headroom, pool bounds and control interleave PASS");
 }
 '''

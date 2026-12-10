@@ -42,19 +42,56 @@ assert.equal(normalizeGo({usage:{...go.usage,monthly:{...meter(10),resetsAt:'inv
 const integration={connection:{active:async()=>({id:'selected'}),resolve:async()=>({type:'oauth',access:'synthetic-test-token',metadata:{orgID:'org-test'}})}}
 const fetcher=async(url,options)=>{calls++;assert.equal(url,'https://opencode.ai/zen/go/v1/usage');assert.equal(options.redirect,'error');assert.equal(options.headers['x-opencode-org-id'],'org-test');return {ok:true,text:async()=>JSON.stringify(go)}}
 const collector=createQuotaCollector({integration,fetcher,clock:()=>clock,forward:x=>delivered.push(x)})
-collector.activity();await new Promise(r=>setImmediate(r))
+await collector.tick() // Configuration/startup requires no conversation.
 assert.equal(calls,1);assert.equal(delivered.length,1)
 assert.equal(JSON.stringify(delivered).includes('org-test'),false);assert.equal(JSON.stringify(delivered).includes('synthetic-test-token'),false)
 collector.activity();await collector.tick();assert.equal(calls,1)
 clock+=300000;await collector.tick();assert.equal(calls,2)
-clock+=300000;await collector.tick();assert.equal(calls,2) // idle ten minutes
-collector.close();collector.activity();await collector.tick();assert.equal(calls,2)
+clock+=3300000;await collector.tick();assert.equal(calls,3) // Still refresh after an idle hour.
+collector.close();collector.activity();await collector.tick();assert.equal(calls,3)
 let badCalls=0
 const bad=createQuotaCollector({integration,clock:()=>clock,fetcher:async()=>{badCalls++;return {ok:false,headers:new Map()}}})
-bad.activity();await new Promise(r=>setImmediate(r));clock+=300000;await bad.tick();assert.equal(badCalls,1)
-clock+=300000;await bad.tick();assert.equal(badCalls,1) // idle prevents another query
-bad.activity();await new Promise(r=>setImmediate(r));assert.equal(badCalls,2)
+await bad.tick();await bad.tick(true);assert.equal(badCalls,1)
+clock+=300000;await bad.tick();assert.equal(badCalls,1)
+clock+=300000;await bad.tick();assert.equal(badCalls,2) // Retry without activity after ten-minute backoff.
 bad.close()
+const reconnect=createQuotaCollector({integration,fetcher,clock:()=>clock,forward:x=>delivered.push(x)})
+const beforeReconnect=calls
+await reconnect.tick();await Promise.all([reconnect.tick(true),reconnect.tick(true)])
+assert.equal(calls,beforeReconnect+2)
+reconnect.close()
 const unsafe=createQuotaCollector({integration:{connection:{active:async()=>({}),resolve:async()=>({type:'key',key:'private',metadata:{orgID:'org',server:'https://other.example'}})}},fetcher:async()=>{throw Error('credential must not leave allowed origin')},forward:()=>{throw Error('must not send')}})
 unsafe.activity();await new Promise(r=>setImmediate(r));unsafe.close()
 console.log('OpenCode Go quota: PASS (three real windows, zero, selected login, cadence, expiry, retry, bounded destination)')
+
+const { startQuotaPolling }=await import('../../macos/agents/shared/quota-refresh.mjs')
+const { mkdtemp, rename, rm, writeFile }=await import('node:fs/promises')
+const { tmpdir }=await import('node:os')
+const { join }=await import('node:path')
+const { randomUUID }=await import('node:crypto')
+const dir=await mkdtemp(join(tmpdir(),'vibe-quota-watch-'))
+try {
+  const publish=async notice=>{
+    await writeFile(join(dir,'.new'),JSON.stringify(notice))
+    await rename(join(dir,'.new'),join(dir,'quota-refresh.json'))
+  }
+  const stale={schema:1,generation:randomUUID(),requested_at_ms:Date.now()-1000}
+  await publish(stale)
+  let requests=0
+  const stop=startQuotaPolling({helper:join(dir,'agent-bridge'),intervalMS:20,tick:refresh=>{if(refresh)requests++}})
+  try {
+    const next={schema:1,generation:randomUUID(),requested_at_ms:Date.now()}
+    await publish(next)
+    const deadline=Date.now()+1200
+    while (!requests && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,10))
+    assert.equal(requests,1)
+    await publish(next)
+    await publish(stale)
+    await new Promise(resolve=>setTimeout(resolve,70))
+    assert.equal(requests,1)
+  } finally { stop() }
+  await publish({schema:1,generation:randomUUID(),requested_at_ms:Date.now()})
+  await new Promise(resolve=>setTimeout(resolve,70))
+  assert.equal(requests,1)
+} finally { await rm(dir,{recursive:true}) }
+console.log('External quota refresh notice: PASS (atomic replacement, stale and repeated notice filtering, unload)')

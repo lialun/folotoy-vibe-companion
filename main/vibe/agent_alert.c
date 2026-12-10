@@ -1,5 +1,6 @@
 #include "agent_alert.h"
 #include <string.h>
+
 uint64_t vibe_agent_hash(const char *id) {
     uint64_t h=14695981039346656037ULL;
     for (;*id;id++) { h^=(unsigned char)*id;h*=1099511628211ULL; }

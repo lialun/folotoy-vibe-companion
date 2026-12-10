@@ -82,6 +82,15 @@ int main(void) {
     assert(vibe_outbound_current(&outbound,8,true));release(outbound.json);
     full=true;assert(!vibe_outbound_post((void *)3,"{}",7,V_DELIVERY_BOTH) && !allocations);full=false;
     fail_allocate=true;assert(!vibe_outbound_post((void *)3,"{}",7,V_DELIVERY_BOTH) && !allocations);fail_allocate=false;
+    char *owned=allocate(3);memcpy(owned,"{}",3);fail_allocate=true;
+    assert(vibe_outbound_take((void *)3,owned,7,V_DELIVERY_BOTH));
+    assert(outbound.json==owned && allocations==1);release(outbound.json);fail_allocate=false;
+    owned=allocate(3);memcpy(owned,"{}",3);full=true;
+    assert(!vibe_outbound_take((void *)3,owned,7,V_DELIVERY_BOTH) && !allocations);full=false;
+    owned=allocate(3);memcpy(owned,"{}",3);
+    assert(!vibe_outbound_take(NULL,owned,7,V_DELIVERY_BOTH) && !allocations);
+    owned=allocate(1);owned[0]=0;
+    assert(!vibe_outbound_take((void *)3,owned,7,V_DELIVERY_BOTH) && !allocations);
     puts("BLE callback ingress: deferred copy, source, bounds, full queue and allocation rollback PASS");
     puts("Compact message queue: ownership, bounds, full queue and allocation failure PASS");
 }

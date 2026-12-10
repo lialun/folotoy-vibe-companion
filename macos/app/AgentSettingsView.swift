@@ -29,6 +29,10 @@ struct AgentSettingsView:View {
                             Button(update ? "更新集成" : row.installed ? "移除集成" : "安装集成") { center.change(row,install:update || !row.installed) }.disabled(center.busy || !row.detected || preview)
                         }
                     }
+                    if row.installed && row.agent != .antigravity {
+                        Text(row.agent == .codex ? "额度自动刷新 · 每 5 分钟 · 需 Codex CLI 已登录 ChatGPT" : row.agent == .opencode ? "Go 额度自动刷新 · 每 5 分钟 · 需插件服务运行" : row.agent == .dsh ? "DeepSeek 余额自动刷新 · 每 5 分钟 · 需重载插件" : row.agent == .claude ? "额度随使用更新 · 暂不支持独立查询" : "额度需接入支持查询的适配器")
+                            .font(.system(size:11)).foregroundStyle(.secondary)
+                    }
                     if let quota=center.quotaSamples.first(where:{$0.agent==row.agent}) {
                         ForEach(Array(quota.live(at:Date()).enumerated()),id:\.offset) { _,metric in
                             HStack {Text(metric.title);Spacer();Text(metric.value).monospacedDigit()}
@@ -36,14 +40,18 @@ struct AgentSettingsView:View {
                         }
                     }
                     HStack(spacing:6) {
-                        Circle().fill(row.installed ? Color.green : Color.gray).frame(width:5,height:5)
-                        Text(row.installed ? "已安装" : row.detected ? "已检测到" : "未检测到").font(.system(size:11))
+                        Circle().fill(!row.issue.isEmpty ? Color.orange : row.installed ? Color.green : Color.gray).frame(width:5,height:5)
+                        Text(row.status).font(.system(size:11))
                         Spacer()
                         if update { Button("移除集成") {center.change(row,install:false)}.buttonStyle(.borderless).font(.system(size:11)).disabled(center.busy || preview) }
                         if row.installed {
                             Button("配置说明") { center.installationNotice=AgentInstallNotice(agent:row.agent) }
                                 .buttonStyle(.borderless).font(.system(size:11))
                         }
+                    }
+                    if !row.issue.isEmpty {Text(row.issue).font(.system(size:11)).foregroundStyle(.orange)}
+                    if row.agent == .antigravity,row.detected {
+                        Divider();AntigravityQuotaView(center:center,integration:row,preview:preview)
                     }
                     if row.agent == .dsh,row.detected {
                         let directory=PairingStore.directory.appendingPathComponent("agents/vibe-companion-dsh")
@@ -97,7 +105,7 @@ struct AgentSettingsView:View {
         }.sheet(isPresented:$customSheet) {
             VStack(alignment:.leading,spacing:16) {
                 Text("接入自己的 Agent").font(.system(size:20,weight:.semibold))
-                Text("复制下方提示词，交给你的 Agent 完成接入。").font(.system(size:13)).foregroundStyle(.secondary)
+                Text("复制下方提示词，交给你的 Agent 接入或升级额度自动刷新；已有适配器也需更新。").font(.system(size:13)).foregroundStyle(.secondary)
                 ScrollView {Text(AgentBridge.prompt).font(.system(size:12)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).padding(16)}
                     .frame(height:390).background(Color.black.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
                 HStack {Spacer();Button("关闭") {customSheet=false};Button(customCopied ? "已复制" : "复制提示词") {
@@ -118,4 +126,65 @@ struct AgentSettingsView:View {
                 .background(Palette.surface).foregroundStyle(Palette.text).tint(Palette.accent).preferredColorScheme(.dark)
         }
     }
+}
+
+private struct AntigravityQuotaView: View {
+    @ObservedObject var center: AgentCenter
+    let integration: AgentIntegration
+    let preview: Bool
+
+    var body: some View {
+        let ide = integration.application
+        let sections = AntigravityQuota.display(center.antigravityQuotas)
+        VStack(alignment: .leading, spacing: 10) {
+                if !sections.isEmpty { Text("账号额度").fontWeight(.semibold) }
+
+                ForEach(sections) { section in
+                    let snapshot = section.snapshot
+                    HStack {
+                        if sections.count > 1 { Text(section.title).fontWeight(.semibold) }
+                        if let account = snapshot.account {
+                            Text(account).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                        }
+                    }
+                    if section.id != sections.last?.id { Divider() }
+                    HStack {
+                        Text(section.sources.map(\.shortName).joined(separator: " / "))
+                        Spacer()
+                        Text("查询于 \(Text(snapshot.updated, style: .time))")
+                    }.foregroundStyle(.secondary)
+                    ForEach(snapshot.rows) { row in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(row.title).fontWeight(.semibold)
+                            if let model = row.model {
+                                reading("模型额度", model)
+                            } else {
+                                reading("5 小时", row.short)
+                                reading("每周", row.weekly)
+                            }
+                        }
+                    }
+                }
+                if let ide {
+                    Button("打开 Antigravity IDE") { NSWorkspace.shared.openApplication(at: ide, configuration: .init()) }
+                        .buttonStyle(.borderless).disabled(preview)
+                }
+        }.font(.system(size: 12))
+    }
+
+    private func reading(_ title: String, _ reading: AntigravityQuota.Reading?) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if let fraction = reading?.fraction {
+                Text(fraction, format: .percent.precision(.fractionLength(0...1))).monospacedDigit()
+            } else {
+                Text("额度不可用")
+            }
+            if let reset = reading?.reset {
+                Text("重置于 \(reset.formatted(date: .abbreviated, time: .shortened))")
+            }
+        }.foregroundStyle(.secondary)
+    }
+
 }

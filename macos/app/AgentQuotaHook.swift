@@ -44,13 +44,37 @@ enum AgentQuotaHook {
         }
         guard let bytes=try? Data(contentsOf:originalFile),let stored=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],
               let original=stored["value"] as? [String:Any],let command=original["command"] as? String,!command.contains(flag) else{return}
-        let process=Process(),input=Pipe();process.executableURL=URL(fileURLWithPath:"/bin/sh");process.arguments=["-c",command]
+        runOriginal(command,input:data)
+    }
+    static func runOriginal(_ command:String,input data:Data,timeout:TimeInterval=2) {
+        guard !Task.isCancelled else{return}
+        let process=Process(),input=Pipe()
+        var owned:OwnedSubprocess?
+        defer {
+            try? input.fileHandleForWriting.close()
+            owned?.close()
+            try? input.fileHandleForReading.close()
+        }
+        // A status command can stop reading stdin. Never strand a blocking
+        // writer thread, or let a closed reader raise SIGPIPE in the helper.
+        let fd=input.fileHandleForWriting.fileDescriptor
+        guard fcntl(fd,F_SETFL,O_NONBLOCK)==0,fcntl(fd,F_SETNOSIGPIPE,1)==0 else{return}
+        process.executableURL=URL(fileURLWithPath:"/bin/sh");process.arguments=["-c",command]
         process.standardInput=input;process.standardOutput=FileHandle.standardOutput;process.standardError=FileHandle.nullDevice
         guard (try? process.run()) != nil else{return}
-        DispatchQueue.global(qos:.utility).async {try? input.fileHandleForWriting.write(contentsOf:data);try? input.fileHandleForWriting.close()}
-        let end=Date().addingTimeInterval(2)
-        while process.isRunning && Date()<end{Thread.sleep(forTimeInterval:0.01)}
-        if process.isRunning {process.terminate()}
+        owned=OwnedSubprocess(process)
+        try? input.fileHandleForReading.close()
+        let end=ProcessInfo.processInfo.systemUptime+timeout
+        var offset=0,closedInput=false
+        while process.isRunning && ProcessInfo.processInfo.systemUptime<end && !Task.isCancelled {
+            if offset<data.count {
+                let count=data.withUnsafeBytes { bytes in Darwin.write(fd,bytes.baseAddress!.advanced(by:offset),data.count-offset) }
+                if count>0 {offset+=count}
+                else if count<0 && errno != EAGAIN && errno != EINTR {break}
+            }
+            if offset==data.count && !closedInput {try? input.fileHandleForWriting.close();closedInput=true}
+            Thread.sleep(forTimeInterval:0.01)
+        }
     }
     static func captureTime(id:String,owner:String,now:Date,directory:URL=PairingStore.directory)->Date? {
         let file=directory.appendingPathComponent("quota-clock-"+owner.prefix(16)+".json")

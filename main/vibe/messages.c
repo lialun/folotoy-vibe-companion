@@ -21,9 +21,14 @@ bool vibe_outbound_post(QueueHandle_t queue,const char *json,uint32_t owner,vibe
     if (!queue || !json || (unsigned)delivery>V_DELIVERY_CRITICAL) return false;
     size_t length=strlen(json);
     if (!length || length>VIBE_JSON_MAX) return false;
-    vibe_outbound_t message={.owner=owner,.delivery=delivery,.json=malloc(length+1)};
-    if (!message.json) return false;
-    memcpy(message.json,json,length+1);
+    char *copy=malloc(length+1);if (!copy) return false;
+    memcpy(copy,json,length+1);
+    return vibe_outbound_take(queue,copy,owner,delivery);
+}
+bool vibe_outbound_take(QueueHandle_t queue,char *json,uint32_t owner,vibe_delivery_t delivery) {
+    if (!queue || !json || (unsigned)delivery>V_DELIVERY_CRITICAL ||
+        !json[0] || strlen(json)>VIBE_JSON_MAX) {free(json);return false;}
+    vibe_outbound_t message={.owner=owner,.delivery=delivery,.json=json};
     if (xQueueSend(queue,&message,0)==pdTRUE) return true;
     free(message.json);
     return false;

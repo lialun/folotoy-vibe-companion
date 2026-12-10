@@ -38,8 +38,8 @@ static int send_to(uint16_t conn,unsigned char type,const void *bytes,size_t len
         do {
             struct os_mbuf *buffer=ble_hs_mbuf_att_pkt();
             /* The SDK's default ATT allocator always chooses its smallest
-             * pool. Preserve its header/headroom, but prefer a wider block for
-             * audio when that pool is busy or would require extra fragments.
+             * pool. Preserve its header/headroom, but prefer a wider block
+             * when that pool is busy or would require extra fragments.
              * This reuses existing pools; it does not reserve more heap. */
             unsigned small_free=0;
             if (buffer) {
@@ -50,8 +50,8 @@ static int send_to(uint16_t conn,unsigned char type,const void *bytes,size_t len
                 att_layout.header=buffer->om_pkthdr_len;
                 att_layout.leading=(unsigned)(buffer->om_data-buffer->om_databuf)-att_layout.header;
             }
-            if (att_layout.bytes && (!buffer || (audio &&
-                (small_free<4 || OS_MBUF_TRAILINGSPACE(buffer)<n+VIBE_BLE_HEADER)))) {
+            if (att_layout.bytes && (!buffer ||
+                small_free<(audio?4u:1u) || OS_MBUF_TRAILINGSPACE(buffer)<n+VIBE_BLE_HEADER)) {
                 unsigned required=att_layout.bytes+1u;
                 struct os_mbuf *wide=required<=UINT16_MAX ?
                     os_msys_get_pkthdr((uint16_t)required,att_layout.header-sizeof(struct os_mbuf_pkthdr)):NULL;

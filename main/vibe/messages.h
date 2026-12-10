@@ -34,6 +34,8 @@ extern "C" {
 bool vibe_message_post_json(QueueHandle_t queue, const char *json, size_t length);
 bool vibe_message_post_link_json(QueueHandle_t queue,const char *json,size_t length,uint32_t generation);
 bool vibe_outbound_post(QueueHandle_t queue,const char *json,uint32_t owner,vibe_delivery_t delivery);
+/* Transfers a heap buffer; consumes/frees it even when validation or enqueue fails. */
+bool vibe_outbound_take(QueueHandle_t queue,char *json,uint32_t owner,vibe_delivery_t delivery);
 void vibe_message_release(vibe_msg_t *message);
 #ifdef __cplusplus
 }

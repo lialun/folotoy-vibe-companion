@@ -2,6 +2,7 @@
  * Fixtures contain no device credentials and do not contact a device. */
 #include "vibe.h"
 #include "radio/catalog_service.h"
+#include "cJSON.h"
 #include "lvgl.h"
 #include "src/core/lv_global.h" /* Host-only, pinned TLSF peak instrumentation. */
 #include <assert.h>
@@ -52,6 +53,16 @@ static void check_text_layout(lv_obj_t *object,const char *fixture) {
             const lv_font_t *font=lv_obj_get_style_text_font(object,0);
             int expected=lines*font->line_height+(lines-1)*lv_obj_get_style_text_line_space(object,0);
             lv_area_t area;lv_obj_get_coords(object,&area);
+            const bool quota_fixture=!strncmp(fixture,"quota-antigravity-",18) || strstr(fixture,"-four");
+            if(quota_fixture && area.x1>=8 && area.x2<=211 && area.y1>=110) {
+                lv_point_t measured;
+                lv_text_get_size(&measured,text,font,lv_obj_get_style_text_letter_space(object,0),
+                    lv_obj_get_style_text_line_space(object,0),LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+                if(measured.x>lv_obj_get_width(object) || expected>lv_obj_get_height(object)) {
+                    fprintf(stderr,"%s: quota metric does not fit: '%s'\n",fixture,text);
+                    abort();
+                }
+            }
             if (area.y1==6 && font==&lv_font_montserrat_16) {
                 lv_point_t size;
                 lv_text_get_size(&size,text,font,lv_obj_get_style_text_letter_space(object,0),
@@ -368,11 +379,18 @@ static void quota_checks(const char *directory) {
         assert(vibe_quota_pages(&quotas,now)==1);
         strcpy(c->name,"Claude Code");
         c->count=3;c->metrics[2]=c->metrics[0];c->metrics[2].minutes=0;c->metrics[2].remaining=1;strcpy(c->metrics[2].label,"Flash Lite");
-        model.weather_page=1;snprintf(name,sizeof(name),"quota-%s-model-page",theme?"light":"dark");capture(directory,name);
-        assert(visible_text(lv_screen_active(),"2/6"));assert(visible_text(lv_screen_active(),"<0.1%"));
+        model.weather_page=0;snprintf(name,sizeof(name),"quota-%s-model-page",theme?"light":"dark");capture(directory,name);
+        assert(visible_text(lv_screen_active(),"1/5"));assert(visible_text(lv_screen_active(),"<0.1%"));
         model.weather_page=0;strcpy(c->name,"DSH - DeepSeek");c->count=2;
         for(unsigned i=0;i<2;i++){c->metrics[i]=(vibe_quota_metric_t){.kind=2};strcpy(c->metrics[i].label,"Balance");strcpy(c->metrics[i].currency,i?"USD":"CNY");strcpy(c->metrics[i].amount,i?"2.40":"28.50");}
         snprintf(name,sizeof(name),"quota-%s-balance",theme?"light":"dark");capture(directory,name);
+        strcpy(c->name,"DeepSeek");c->count=1;
+        c->metrics[0]=(vibe_quota_metric_t){.kind=2};strcpy(c->metrics[0].currency,"CNY");strcpy(c->metrics[0].amount,"29.38");
+        snprintf(name,sizeof(name),"quota-%s-deepseek-balance",theme?"light":"dark");capture(directory,name);
+        assert(visible_text(lv_screen_active(),"29.38") && visible_text(lv_screen_active(),"人民币"));
+        strcpy(c->metrics[0].amount,"99999999");
+        snprintf(name,sizeof(name),"quota-%s-long-balance",theme?"light":"dark");capture(directory,name);
+        assert(visible_text(lv_screen_active(),"99999999"));
         c->count=1;c->metrics[0]=(vibe_quota_metric_t){.kind=1,.remaining=0,.minutes=300};
         snprintf(name,sizeof(name),"quota-%s-zero",theme?"light":"dark");capture(directory,name);
         assert(visible_text(lv_screen_active(),"0%"));
@@ -387,7 +405,7 @@ static void quota_agent_checks(const char *directory) {
     model.page=V_HOME;model.timer=V_TIMER_READY;model.radio_active=false;model.recording=false;model.screen_on=true;
     weather_fixture();prefs.weather_enabled=true;
     for(unsigned theme=0;theme<2;theme++)for(unsigned kind=0;kind<8;kind++) {
-        memset(&quotas,0,sizeof(quotas));model.weather_page=kind==3?1:0;
+        memset(&quotas,0,sizeof(quotas));model.weather_page=0;
         status.appearance.mode=theme?V_THEME_LIGHT:V_THEME_DARK;
         vibe_quota_card_t *c=&quotas.cards[0];strcpy(c->agent,"simulation");strcpy(c->name,names[kind]);
         c->expires=now+930000;c->count=1;
@@ -403,20 +421,89 @@ static void quota_agent_checks(const char *directory) {
     }
     for(unsigned theme=0;theme<2;theme++) {
         status.appearance.mode=theme?V_THEME_LIGHT:V_THEME_DARK;
+        memset(&quotas,0,sizeof(quotas));model.weather_page=0;
+        vibe_quota_card_t *agy=&quotas.cards[0];
+        strcpy(agy->name,"Antigravity");agy->expires=now+930000;agy->count=4;
+        const char *labels[]={"Gemini Models 5h","Gemini Models Weekly","Claude and GPT Models 5h","Claude and GPT Weekly"};
+        const unsigned remaining[]={7420,3865,10000,6733};
+        for(unsigned i=0;i<4;i++) {
+            agy->metrics[i]=(vibe_quota_metric_t){.kind=1,.remaining=remaining[i],
+                .reset_ms=now+(i%2?3*86400000+36000000:8200000)};
+            strcpy(agy->metrics[i].label,labels[i]);
+        }
+        char agy_name[64];snprintf(agy_name,sizeof(agy_name),"quota-antigravity-%s",theme?"light":"dark");
+        capture(directory,agy_name);
+        for(unsigned i=0;i<4;i++) {
+            if(!visible_text(lv_screen_active(),labels[i])) {
+                fprintf(stderr,"%s: missing full quota label '%s'\n",agy_name,labels[i]);
+                abort();
+            }
+        }
         for(unsigned i=0;i<V_QUOTA_SLOTS;i++) {
             quotas.cards[i]=quotas.cards[0];quotas.cards[i].count=4;
             for(unsigned j=0;j<4;j++) {
-                quotas.cards[i].metrics[j]=(vibe_quota_metric_t){.kind=1,.remaining=9900};
+                quotas.cards[i].metrics[j]=(vibe_quota_metric_t){.kind=1,.remaining=9900,.reset_ms=now+86400000};
                 strcpy(quotas.cards[i].metrics[j].label,"WWWWWWWWWWWWWWWWWWWWWWWW");
             }
         }
-        model.weather_page=9;char name[64];snprintf(name,sizeof(name),"quota-%s-max-pages",theme?"light":"dark");capture(directory,name);
-        assert(visible_text(lv_screen_active(),"10/18"));
-        model.weather_page=17;snprintf(name,sizeof(name),"quota-%s-last-page",theme?"light":"dark");capture(directory,name);
-        assert(visible_text(lv_screen_active(),"18/18"));
+        model.weather_page=0;char four_name[64];snprintf(four_name,sizeof(four_name),"quota-%s-four",theme?"light":"dark");capture(directory,four_name);
+        vibe_quota_metric_t saved=quotas.cards[0].metrics[1];
+        quotas.cards[0].metrics[1]=(vibe_quota_metric_t){.kind=2,.reset_ms=now+86400000};
+        strcpy(quotas.cards[0].metrics[1].currency,"USD");strcpy(quotas.cards[0].metrics[1].amount,"123456789.12");
+        snprintf(four_name,sizeof(four_name),"quota-%s-four-mixed",theme?"light":"dark");capture(directory,four_name);
+        assert(visible_text(lv_screen_active(),"~123.5M"));quotas.cards[0].metrics[1]=saved;
+        unsigned before_bytes=0;
+        for(unsigned cycle=0;cycle<100;cycle++) {
+            model.weather_page=cycle%V_QUOTA_SLOTS;vibe_ui_refresh();lv_refr_now(NULL);
+            lv_mem_monitor_t memory;lv_mem_monitor(&memory);unsigned used=memory.total_size-memory.free_size;
+            if(!cycle)before_bytes=used;
+            assert(used<=before_bytes+32);
+        }
+        model.weather_page=5;char name[64];snprintf(name,sizeof(name),"quota-%s-max-pages",theme?"light":"dark");capture(directory,name);
+        assert(visible_text(lv_screen_active(),"6/11"));
+        model.weather_page=10;snprintf(name,sizeof(name),"quota-%s-last-page",theme?"light":"dark");capture(directory,name);
+        assert(visible_text(lv_screen_active(),"11/11"));
     }
     memset(&quotas,0,sizeof(quotas));model.weather_page=0;
-    puts("Quota simulations: eight agent/style views, global quota-first pagination up to 18 pages, both themes: PASS");
+    puts("Quota simulations: eight agent/style views, global quota-first pagination one page per Agent up to 11 pages, both themes: PASS");
+}
+static void quota_pagination_checks(const char *directory) {
+    const char *labels[]={"Gemini 5h","Gemini Weekly","Gemini Monthly","Claude 5h",
+                          "Claude Weekly","Claude Monthly","GPT Weekly"};
+    const unsigned quotas_remaining[]={7460,5100,9230,6810,2830,8100,4730};
+    const bool weather=prefs.weather_enabled;
+    prefs.weather_enabled=false;
+    model.page=V_HOME;model.timer=V_TIMER_READY;model.radio_active=false;model.recording=false;model.screen_on=true;
+    for(unsigned theme=0;theme<2;theme++)for(unsigned total=5;total<=7;total++) {
+        status.appearance.mode=theme?V_THEME_LIGHT:V_THEME_DARK;
+        vibe_quota_reset(&quotas);
+        for(unsigned offset=0;offset<total;offset+=4) {
+            cJSON *message=cJSON_Parse("{\"schema\":2,\"agent\":\"demo-quota\",\"name\":\"Example Agent\","
+                "\"sample\":\"new\",\"owner\":\"sample\",\"stamp\":1,\"age_ms\":0,\"ttl_ms\":930000}");
+            cJSON_AddNumberToObject(message,"total",total);cJSON_AddNumberToObject(message,"offset",offset);
+            cJSON *items=cJSON_AddArrayToObject(message,"items");
+            for(unsigned i=offset;i<total && i<offset+4;i++) {
+                cJSON *item=cJSON_CreateObject();cJSON_AddItemToArray(items,item);
+                cJSON_AddStringToObject(item,"label",labels[i]);
+                cJSON_AddNumberToObject(item,"kind",1);cJSON_AddNumberToObject(item,"minutes",0);
+                cJSON_AddNumberToObject(item,"remaining",quotas_remaining[i]);
+                cJSON_AddNumberToObject(item,"reset_ms",86400000ULL*(i+1));
+            }
+            if (!vibe_quota_accept(&quotas,message,now)) abort();
+            cJSON_Delete(message);
+            if (vibe_quota_pages(&quotas,now)!=(offset+4>=total?2:0)) abort();
+        }
+        for(unsigned page=0;page<2;page++) {
+            model.weather_page=page;
+            char frame[64];snprintf(frame,sizeof(frame),"quota-pages-%u-%s-%u",total,theme?"light":"dark",page+1);
+            capture(directory,frame);
+            unsigned first=(total+1)/2;
+            for(unsigned i=page?first:0;i<(page?total:first);i++)
+                if (!visible_text(lv_screen_active(),labels[i])) abort();
+        }
+    }
+    vibe_quota_reset(&quotas);prefs.weather_enabled=weather;model.weather_page=0;
+    puts("Quota pagination: real 5/6/7-metric packets, balanced pages, complete labels and both themes PASS");
 }
 int main(int argc,char **argv) {
     setvbuf(stdout,NULL,_IONBF,0); assert(argc==2 || argc==3); fputs("initializing LVGL\n",stderr); lv_init(); lv_log_register_print_cb(log_line); fputs("creating display\n",stderr); lv_display_t *d=lv_display_create(240,320); assert(d);
@@ -601,6 +688,7 @@ int main(int argc,char **argv) {
     capture(argv[1],"after-100-weather-switches");
     quota_checks(argv[1]);
     quota_agent_checks(argv[1]);
+    quota_pagination_checks(argv[1]);
     connection_checks(argv[1]);
     onboarding_checks(argv[1]);
     popup_checks(argv[1]);

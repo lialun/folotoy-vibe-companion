@@ -1,5 +1,6 @@
 // Lifecycle forwarding adapted from agent-notify-dsh (MIT); see NOTICE.txt.
 import { spawn } from "node:child_process"
+import { installQuota } from "./quota.mjs"
 const helper = "__VIBE_HELPER__"
 export const name = "vibe-companion-dsh"
 export const inject = []
@@ -31,6 +32,7 @@ export function register(ctx, forward) {
   ctx.on("agent/error", payload => { notify("failed", payload) })
 }
 export function apply(ctx) {
+  installQuota(ctx)
   register(ctx, (event, payload) => {
     try {
       const child = spawn(helper, ["--vibe-agent-hook", "dsh", event], {detached:true, stdio:["pipe","ignore","ignore"]})

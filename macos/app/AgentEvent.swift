@@ -5,8 +5,8 @@ import CryptoKit
 
 struct AgentID:RawRepresentable,Hashable,CaseIterable,Codable,Identifiable {
     let rawValue:String
-    static let codex=AgentID("codex"),claude=AgentID("claude"),opencode=AgentID("opencode"),dsh=AgentID("dsh"),zcode=AgentID("zcode"),gemini=AgentID("gemini"),qwen=AgentID("qwen")
-    static let allCases:[AgentID]=[codex,claude,opencode,dsh,zcode,gemini,qwen]
+    static let antigravity=AgentID("antigravity"),codex=AgentID("codex"),claude=AgentID("claude"),opencode=AgentID("opencode"),dsh=AgentID("dsh"),zcode=AgentID("zcode"),gemini=AgentID("gemini"),qwen=AgentID("qwen")
+    static let allCases:[AgentID]=[antigravity,codex,claude,opencode,dsh,zcode,gemini,qwen]
     private init(_ value:String) {rawValue=value}
     init?(rawValue:String) {
         guard Self.allCases.contains(where:{$0.rawValue==rawValue}) || rawValue.range(of:#"^x-[0-9a-f]{14}$"#,options:.regularExpression) != nil else{return nil}
@@ -20,14 +20,14 @@ struct AgentID:RawRepresentable,Hashable,CaseIterable,Codable,Identifiable {
     }
     func encode(to encoder:Encoder)throws {var container=encoder.singleValueContainer();try container.encode(rawValue)}
     var id:String {rawValue}
-    var title:String {switch self {case .codex:return "Codex";case .claude:return "Claude Code";case .opencode:return "OpenCode";case .dsh:return "DeepSeek Harness";case .zcode:return "ZCode";case .gemini:return "Gemini CLI";case .qwen:return "Qwen Code";default:return "Agent"}}
-    var coverage:String {switch self {case .codex:return "完成 · 审批 · 支持工具 Hook 的提问";case .gemini,.zcode:return "完成 · 审批";default:return "完成 · 审批 · 提问"}}
+    var title:String {switch self {case .antigravity:return "Antigravity";case .codex:return "Codex";case .claude:return "Claude Code";case .opencode:return "OpenCode";case .dsh:return "DeepSeek Harness";case .zcode:return "ZCode";case .gemini:return "Gemini CLI";case .qwen:return "Qwen Code";default:return "Agent"}}
+    var coverage:String {switch self {case .antigravity:return "IDE 和 CLI · 完成 · 出错";case .codex:return "完成 · 审批 · 支持工具 Hook 的提问";case .gemini,.zcode:return "完成 · 审批";default:return "完成 · 审批 · 提问"}}
 }
 enum AgentKind:String,Codable { case completed,approval,input,failed
     var title:String { switch self {case .completed:return "任务已完成";case .approval:return "等待审批";case .input:return "等待回答";case .failed:return "任务出错"} }
 }
 struct AgentEvent:Codable,Identifiable {
-    var id=UUID().uuidString
+    var id=UUID().uuidString.lowercased()
     let agent:AgentID,kind:AgentKind,session:String,key:String,project:String
     var created=Date().timeIntervalSince1970
     var name:String?
@@ -38,24 +38,31 @@ struct AgentEvent:Codable,Identifiable {
         let p=payload
         if p["parent_session_id"] as? String != nil || p["parentSessionID"] as? String != nil || p["is_subagent"] as? Bool==true { return nil }
         let name=event.isEmpty ? (p["hook_event_name"] as? String ?? p["hookEventName"] as? String ?? "") : event
-        let tool=p["tool_name"] as? String ?? ""
-        let notification=p["notification_type"] as? String ?? ""
         let kind:AgentKind
-        switch name {
-        case "Stop","AfterAgent","completed":kind = .completed
-        case "PermissionRequest","approval":kind = .approval
-        case "input":kind = .input
-        case "failed","StopFailure":kind = .failed
-        case "PreToolUse":
-            let questions=["AskUserQuestion","ExitPlanMode","request_user_input","request_user_input_async","ask_user_question","exit_plan_mode"]
-            guard questions.contains(tool) else { return nil };kind = .input
-        case "Notification":
-            if agent == .gemini,notification=="ToolPermission" { kind = .approval }
-            else if agent == .claude,["elicitation_dialog","elicitation_url_dialog"].contains(notification) { kind = .input }
-            else { return nil }
-        default:return nil
+        if agent == .antigravity {
+            guard name == "Stop", let result = antigravityStop(p) else { return nil }
+            kind = result
+        } else {
+            switch name {
+            case "Stop","AfterAgent","completed":kind = .completed
+            case "PermissionRequest","approval":kind = .approval
+            case "input":kind = .input
+            case "failed","StopFailure":kind = .failed
+            case "PreToolUse":
+                let tool=p["tool_name"] as? String ?? ""
+                let questions=["AskUserQuestion","ExitPlanMode","request_user_input","request_user_input_async","ask_user_question","exit_plan_mode"]
+                guard questions.contains(tool) else { return nil };kind = .input
+            case "Notification":
+                let notification=p["notification_type"] as? String ?? ""
+                if agent == .gemini,notification=="ToolPermission" { kind = .approval }
+                else if agent == .claude,["elicitation_dialog","elicitation_url_dialog"].contains(notification) { kind = .input }
+                else { return nil }
+            default:return nil
+            }
         }
-        let session=String((p["session_id"] as? String ?? p["sessionId"] as? String ?? p["session"] as? String ?? "unknown").prefix(200))
+        let conversation = agent == .antigravity ? (p["conversationId"] as? String ?? p["conversation_id"] as? String) : nil
+        let reportedSession = p["session_id"] as? String ?? p["sessionId"] as? String ?? p["session"] as? String
+        let session = String((conversation ?? reportedSession ?? "unknown").prefix(200))
         let turn=p["turn_id"] as? String ?? p["turnId"] as? String ?? ""
         let request=p["request_id"] as? String ?? p["tool_use_id"] as? String ?? ""
         let cwd=p["cwd"] as? String ?? ""
@@ -64,8 +71,23 @@ struct AgentEvent:Codable,Identifiable {
         let key=digest([agent.rawValue,session,kind.rawValue,turn,request].joined(separator:"|"))
         return AgentEvent(agent:agent,kind:kind,session:session,key:key,project:project)
     }
+    private static func antigravityStop(_ payload: [String: Any]) -> AgentKind? {
+        let reason = payload["terminationReason"] as? String ?? payload["termination_reason"] as? String
+        switch reason?.uppercased() {
+        case "ERROR", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED", "MAX_STEPS_EXCEEDED":
+            return .failed
+        case "NO_TOOL_CALL", "MODEL_STOP":
+            let idle = payload["fullyIdle"] as? Bool ?? payload["fully_idle"] as? Bool
+            return idle == true ? .completed : nil
+        default:
+            return nil
+        }
+    }
     var valid:Bool { UUID(uuidString:id) != nil && session.utf8.count<=800 && key.count==64 && project.count<=48 && created.isFinite && (name.map{AgentQuotaSample.ascii($0,32)} ?? !agent.isCustom) }
-    var deviceBody:[String:Any] { ["agent":agent.rawValue,"kind":kind.rawValue,"name":displayTitle] }
+    var deviceBody:[String:Any] {
+        let source = agent == .antigravity ? AgentID.custom("antigravity") : agent
+        return ["agent":source.rawValue,"kind":kind.rawValue,"name":displayTitle]
+    }
 }
 
 struct AgentInstallNotice:Identifiable {
@@ -92,6 +114,8 @@ final class AgentCenter:ObservableObject {
     @Published var busy=false
     @Published var installationNotice:AgentInstallNotice?
     @Published var dshPathCopied=false
+    @Published private(set) var antigravityQuotas: [AntigravityQuota.Source: AntigravityQuota.Snapshot] = [:]
+    private var antigravityDeviceQuotas: [AgentQuotaSample] = []
     @Published var enabled=UserDefaults.standard.object(forKey:"agentAlertsEnabled") as? Bool ?? true {
         didSet { if !preview { UserDefaults.standard.set(enabled,forKey:"agentAlertsEnabled") } }
     }
@@ -106,8 +130,20 @@ final class AgentCenter:ObservableObject {
     init(preview:Bool=false) {
         self.preview=preview
         if preview { integrations=AgentID.allCases.map{AgentIntegration(agent:$0,executable:nil,application:nil,installed:false)};return }
-        quota.onChange={ [weak self] samples in self?.quotaSamples=samples;self?.deliverQuota?(samples) }
-        do { let r=AgentReceiver();try r.start(quota:{[weak self] in self?.quota.accept($0)},activity:{[weak self] in self?.quota.activity($0)}) { [weak self] in self?.accept($0) };receiver=r }
+        quota.onChange={ [weak self] samples in self?.quotaSamples=samples;self?.publishQuotas() }
+        quota.onAntigravityChange={ [weak self] snapshots in
+            guard let self else{return}
+            self.antigravityQuotas=snapshots
+            self.antigravityDeviceQuotas=AntigravityQuota.deviceSamples(snapshots)
+            self.publishQuotas()
+        }
+        do {
+            let r=AgentReceiver()
+            try r.start(quota:{[weak self] in self?.quota.accept($0)},activity:{[weak self] in self?.quota.activity($0)}) { [weak self] in self?.accept($0) }
+            receiver=r
+            quota.onRefreshRequest={ AgentBridge.requestQuotaRefresh(at:$0) }
+            AgentBridge.requestQuotaRefresh()
+        }
         catch { message="通知接收未启动："+error.localizedDescription }
         refresh()
     }
@@ -117,6 +153,11 @@ final class AgentCenter:ObservableObject {
             let rows=AgentInstaller.detect()
             DispatchQueue.main.async { [weak self] in guard let self=self,self.scans==scan else { return };self.integrations=rows;self.quota.configure(rows);self.busy=false }
         }
+    }
+    private func publishQuotas() {
+        let now = Date()
+        let live = (quotaSamples + antigravityDeviceQuotas).filter { !$0.live(at: now).isEmpty }
+        deliverQuota?(Array(live.sorted { $0.captured > $1.captured }.prefix(7)))
     }
     func accept(_ event:AgentEvent,now:TimeInterval=Date().timeIntervalSince1970) {
         guard event.valid,abs(now-event.created)<15 else { return }

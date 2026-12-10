@@ -22,10 +22,10 @@ export function normalizeGo(body, account, now=Date.now()) {
 }
 // The plugin uses its Agent's selected connection; no separate login or credential file scan.
 export function createQuotaCollector({integration,fetcher=fetch,forward=forwardQuota,clock=()=>Date.now(),report=()=>{}}) {
-  let activity=-Infinity,next=0,failures=0,busy=false,closed=false,controller
-  async function poll() {
+  let next=0,failures=0,busy=false,closed=false,controller
+  async function poll(refresh=false) {
     const now=clock()
-    if (closed || busy || now<next || now-activity>=600000) return
+    if (closed || busy || (now<next && (!refresh || failures>0))) return
     busy=true;next=now+300000;controller=new AbortController()
     const signal=controller.signal
     const timeout=setTimeout(()=>controller?.abort(),8000);timeout.unref?.()
@@ -63,5 +63,5 @@ export function createQuotaCollector({integration,fetcher=fetch,forward=forwardQ
       report('OpenCode Go quota unavailable; retry deferred')
     } finally {clearTimeout(timeout);busy=false}
   }
-  return {activity(){activity=clock();void poll()},tick:poll,close(){closed=true;controller?.abort()}}
+  return {activity(){void poll()},tick:poll,close(){closed=true;controller?.abort()}}
 }

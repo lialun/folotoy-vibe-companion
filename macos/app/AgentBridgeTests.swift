@@ -2,7 +2,22 @@ import Foundation
 
 enum AgentBridgeTests {
     static func run(_ check:(Bool,String)->Void) {
+        check(AgentBridge.prompt.contains("接入说明 v3") && AgentBridge.prompt.contains("即使从未开始对话或长期空闲也继续"),"copied adapter prompt requires unattended quota refresh")
+        check(AgentBridge.prompt.contains("requested_at_ms") && AgentBridge.prompt.contains("Retry-After")
+              && AgentBridge.prompt.contains("sample_id") && AgentBridge.prompt.contains("仍仅支持被动额度"),"adapter prompt documents reconnect, freshness and passive-source limits")
         let now=Date(timeIntervalSince1970:1790000000)
+        let notice=FileManager.default.temporaryDirectory.appendingPathComponent("vibe-refresh-"+UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:notice) }
+        func readNotice()->[String:Any] {
+            (try? JSONSerialization.jsonObject(with:Data(contentsOf:notice)) as? [String:Any]) ?? [:]
+        }
+        check(AgentBridge.requestQuotaRefresh(at:now,file:notice),"refresh notice can be written")
+        let firstNotice=readNotice()
+        check(Set(firstNotice.keys)==["schema","generation","requested_at_ms"]
+              && firstNotice["requested_at_ms"] as? Int64==1790000000000,"refresh notice contains only the public signal")
+        check(AgentBridge.requestQuotaRefresh(at:now.addingTimeInterval(1),file:notice)
+              && readNotice()["generation"] as? String != firstNotice["generation"] as? String,
+              "a new refresh replaces the previous notice")
         var alert:[String:Any]=["schema":1,"source":"my-company-agent","name":"Company Agent","event":"approval","session_id":"s","event_id":"request-1"]
         let event=AgentBridge.notification(alert,now:now)!
         check(event.valid && event.agent.isCustom && event.displayTitle=="Company Agent" && event.kind == .approval,"custom callback keeps its own source and display name")
@@ -17,15 +32,23 @@ enum AgentBridgeTests {
         check(AgentBridge.quota(body,now:now.addingTimeInterval(930))==nil,"public callback cannot revive a stale observation")
         check(AgentBridge.quota(body,now:now.addingTimeInterval(100))?.captured==sample.captured,"generic replay preserves capture time")
         check(AgentBridge.quota(body,builtin:.opencode,now:now)?.agent == .opencode,"private OpenCode adapter uses its own builtin identity")
+        check(AgentBridge.quota(body,builtin:.dsh,now:now)?.agent == .dsh,"private DSH adapter routes balance to the installed DeepSeek card")
         body["items"]=[["label":"Weekly","remaining":true]];check(AgentBridge.quota(body,now:now)==nil,"boolean is never a percentage")
         body["items"]=[["label":"Balance","amount":"12.50","currency":"USD"]];check(AgentBridge.quota(body,now:now)?.items[0].kind==2,"generic bridge supports independent currency balances")
         body["name"]="Agent\nInjected";check(AgentBridge.quota(body,now:now)==nil,"unsupported source name rejected")
         let center=AgentQuotaCenter();center.configure([])
+        var signals=0
+        center.onRefreshRequest={ _ in signals+=1 }
+        center.refreshForConnection()
+        check(signals==1,"connection refresh includes external quota collectors even with no built-in provider")
+        center.suspend();center.refreshForConnection()
+        check(signals==1,"sleep does not request external quota collection")
+        center.resume()
         center.accept(sample,now:now);check(center.samples[sample.agent]?.id==sample.id,"custom quotas require no builtin installation")
         center.accept(sample,now:now.addingTimeInterval(300));check(center.samples[sample.agent]?.captured==sample.captured,"center replay does not renew source lifetime")
         for i in 0..<12 {var next=sample;next=AgentQuotaSample(id:"sample-\(i)",agent:.custom("custom-\(i)"),owner:"opaque-owner",captured:now,items:next.items,name:"Agent \(i)");center.accept(next,now:now)}
         check(center.samples.count==7,"custom quota sources have a fixed memory bound")
         center.tick(now:now.addingTimeInterval(930));check(center.samples.isEmpty,"custom quota expiry clears all rows")
-        check(AgentID.allCases.count==7 && (try? JSONDecoder().decode(AgentID.self,from:Data("\"codex\"".utf8))) == .codex,"builtin identity remains wire compatible")
+        check(AgentID.allCases.count==8 && (try? JSONDecoder().decode(AgentID.self,from:Data("\"codex\"".utf8))) == .codex,"builtin identity remains wire compatible")
     }
 }

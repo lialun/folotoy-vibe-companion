@@ -4,6 +4,7 @@ import Darwin
 // Loopback-only, OS-assigned port, account-private endpoint file, rotated token.
 // The same universal executable runs a tiny hook helper without starting AppKit.
 final class AgentReceiver {
+    static let quotaMessageLimit=8192
     private let work=DispatchQueue(label:"vibe.agent.ipc")
     private var source:DispatchSourceRead?
     private var nonce=""
@@ -29,11 +30,11 @@ final class AgentReceiver {
         let token=nonce
         let read=DispatchSource.makeReadSource(fileDescriptor:fd,queue:work)
         read.setEventHandler {
-            var bytes=[UInt8](repeating:0,count:4097)
+            var bytes=[UInt8](repeating:0,count:Self.quotaMessageLimit+1)
             for _ in 0..<32 {
                 let count=Darwin.recv(fd,&bytes,bytes.count,0);if count<=0 { break }
-                guard count<=4096,let body=try? JSONSerialization.jsonObject(with:Data(bytes.prefix(count))) as? [String:Any],body["token"] as? String==token,
-                      true else { continue }
+                guard count<=Self.quotaMessageLimit,let body=try? JSONSerialization.jsonObject(with:Data(bytes.prefix(count))) as? [String:Any],
+                      body["token"] as? String==token, count<=4096 || body["quota"] != nil else { continue }
                 if let object=body["event"],let data=try? JSONSerialization.data(withJSONObject:object),let event=try? JSONDecoder().decode(AgentEvent.self,from:data) { DispatchQueue.main.async { callback(event) } }
                 if let object=body["quota"],let data=try? JSONSerialization.data(withJSONObject:object),let sample=try? JSONDecoder().decode(AgentQuotaSample.self,from:data) { DispatchQueue.main.async { quota?(sample) } }
                 if let object=body["activity"],let data=try? JSONSerialization.data(withJSONObject:object),let signal=try? JSONDecoder().decode(AgentQuotaActivity.self,from:data) { DispatchQueue.main.async { activity?(signal) } }
@@ -51,15 +52,18 @@ final class AgentReceiver {
         return forwardMessage(["event":object],endpoint:endpoint)
     }
     static func forwardMessage(_ message:[String:Any],endpoint:URL=endpoint)->Bool {
+        let limit=message["quota"] != nil ? quotaMessageLimit:4096
         guard let data=try? Data(contentsOf:endpoint),let body=try? JSONSerialization.jsonObject(with:data) as? [String:Any],let port=body["port"] as? Int,(1...65535).contains(port),let token=body["token"] as? String,token.count==64,
-              let packet=try? JSONSerialization.data(withJSONObject:message.merging(["token":token]){_,b in b}),packet.count<=4096 else { return false }
+              let packet=try? JSONSerialization.data(withJSONObject:message.merging(["token":token]){_,b in b}),packet.count<=limit else { return false }
         let fd=Darwin.socket(AF_INET,SOCK_DGRAM,0);guard fd>=0 else { return false };defer{Darwin.close(fd)}
         var address=sockaddr_in();address.sin_len=UInt8(MemoryLayout<sockaddr_in>.size);address.sin_family=sa_family_t(AF_INET);address.sin_addr.s_addr=inet_addr("127.0.0.1");address.sin_port=UInt16(port).bigEndian
         return packet.withUnsafeBytes { bytes in withUnsafePointer(to:&address){$0.withMemoryRebound(to:sockaddr.self,capacity:1){sendto(fd,bytes.baseAddress,bytes.count,0,$0,socklen_t(MemoryLayout<sockaddr_in>.size))}} }==packet.count
     }
     static func runHook(_ args:[String]) {
-        defer { print("{}") } // No decisions, approvals or context injected into the Agent.
-        guard args.count>=1,let agent=AgentID(rawValue:args[0]) else { return }
+        let agent = args.first.flatMap(AgentID.init(rawValue:))
+        // Antigravity Stop requires a decision string. "stop" permits normal termination.
+        defer { print(agent == .antigravity ? #"{"decision":"stop"}"# : "{}") }
+        guard let agent else { return }
         // Poll caps broken stdin producers; no hook can wait indefinitely for EOF.
         var data=Data(),buffer=[UInt8](repeating:0,count:8192)
         let deadline=Date().addingTimeInterval(0.8)

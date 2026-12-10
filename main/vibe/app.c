@@ -114,11 +114,8 @@ static void send_object(cJSON *o) {
     const cJSON *event=cJSON_GetObjectItemCaseSensitive(o,"event");
     bool both=cJSON_IsString(event) && !strcmp(event->valuestring,"power.reply");
     char *s=cJSON_PrintUnformatted(o);
-    if (s) {
-        if (both) vibe_send_json_both(s); else vibe_send_json(s);
-        free(s);
-    }
     cJSON_Delete(o);
+    if (s) vibe_send_json_take(s,both);
 }
 static void prefs_message(const char *event,const char *id, const char *error) {
     cJSON *o=cJSON_CreateObject();
@@ -198,7 +195,7 @@ static bool forget_computer(const char *client) {
         if(client)vibe_agent_remove_computer(&v_status.agent_alert,vibe_agent_hash(client));
         else v_status.agent_alert=(vibe_agent_alert_t){0};
         v_status.connection_request=(vibe_connection_request_t){0};
-        memset(&v_quotas,0,sizeof(v_quotas));v_status.token[0]=0;v_status.audio_ready=false;v_status.hotkey_ready=false;
+        vibe_quota_reset(&v_quotas);v_status.token[0]=0;v_status.audio_ready=false;v_status.hotkey_ready=false;
         v_status.peer_seen_ms=0;v_status.peer=false;
         if (!v_computers.count) {
             intro_skipped=false;nvs_handle_t n;
@@ -210,8 +207,10 @@ static bool forget_computer(const char *client) {
 }
 #include "computer_management.inc"
 /* Runs only on the controller task. Authentication precedes every mutation. */
-static void receive_json(const char *s) {
-    cJSON *o=cJSON_Parse(s); if (!o) return;
+static void receive_json(vibe_msg_t *message) {
+    cJSON *o=cJSON_Parse(message->json);
+    vibe_message_release(message); /* Parsed strings own their data; release the wire copy now. */
+    if (!o) return;
     const cJSON *t=cJSON_GetObjectItemCaseSensitive(o,"type");
     const cJSON *idj=cJSON_GetObjectItemCaseSensitive(o,"id");
     const char *id=cJSON_IsString(idj) && strlen(idj->valuestring)<=64 ? idj->valuestring : "";
@@ -228,7 +227,7 @@ static void receive_json(const char *s) {
             bool added=vibe_trusted_put(&next,client,token);
             bool saved=added && ((same && !v_legacy_computer) || save_computers(&next));
             if (saved) {
-                if (!same) { memset(&v_quotas,0,sizeof(v_quotas));strcpy(v_status.token,token);vibe_network_commit(client);v_model.connection_from_menu=false; }
+                if (!same) { vibe_quota_reset(&v_quotas);strcpy(v_status.token,token);vibe_network_commit(client);v_model.connection_from_menu=false; }
                 v_status.connection_request.phase=V_CONNECT_NONE;prefs_reply(id,NULL);
             } else prefs_reply(id,added?"设备保存失败，请重试":"请先解除配对，再重新连接");
         }
@@ -279,7 +278,9 @@ static void receive_json(const char *s) {
             }
         }
     } else if (!strcmp(t->valuestring,"quota.cache") || !strcmp(t->valuestring,"quota.clear")) {
-        bool ok=!strcmp(t->valuestring,"quota.clear")?vibe_quota_clear(&v_quotas,o):vibe_quota_accept(&v_quotas,o,vibe_now());
+        bool ok;
+        if (!strcmp(t->valuestring,"quota.clear")) ok=vibe_quota_clear(&v_quotas,o);
+        else {ok=vibe_quota_accept_owned(&v_quotas,o,vibe_now());o=NULL;}
         cJSON *reply=cJSON_CreateObject();cJSON_AddStringToObject(reply,"event","quota.reply");
         cJSON_AddBoolToObject(reply,"ok",ok);cJSON_AddNumberToObject(reply,"pages",vibe_quota_pages(&v_quotas,vibe_now()));send_object(reply);
     } else if (!strcmp(t->valuestring,"quota.get")) {
@@ -299,7 +300,10 @@ static void receive_json(const char *s) {
         }
         cJSON *r=cJSON_CreateObject();cJSON_AddStringToObject(r,"event","weather.reply");cJSON_AddStringToObject(r,"id",id);cJSON_AddBoolToObject(r,"ok",ok);send_object(r);
     } else if (!strcmp(t->valuestring,"power.get") || !strcmp(t->valuestring,"power.reset")) {
-        send_object(vibe_power_reply(id,!strcmp(t->valuestring,"power.reset")));
+        bool reset=!strcmp(t->valuestring,"power.reset");char request_id[65];strcpy(request_id,id);
+        cJSON_Delete(o);o=NULL;
+        char *reply=vibe_power_reply(request_id,reset);
+        if (reply) vibe_send_json_take(reply,true);
     } else if (!strcmp(t->valuestring,"playback.status")) {
         const cJSON *session=cJSON_GetObjectItemCaseSensitive(o,"session");
         if (cJSON_IsString(session)) vibe_radio_remote_status(session->valuestring,cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"failed")));
@@ -468,7 +472,7 @@ void app_main(void) {
             v_model.recording=false;execute(V_STOP_AUDIO);
             memset(held,0,sizeof(held));
         }
-        if (have && msg.type==V_MSG_JSON) { if (vibe_network_generation_matches(msg.link_generation)) receive_json(msg.json);vibe_message_release(&msg); }
+        if (have && msg.type==V_MSG_JSON) { if (vibe_network_generation_matches(msg.link_generation)) receive_json(&msg);vibe_message_release(&msg); }
         if (have && msg.type==V_MSG_PROVISION) {
             if (msg.event==1) vibe_model_provision_open(&v_model,now);
             else vibe_model_provision_closed(&v_model,msg.event==2,v_status.peer,now);
@@ -538,6 +542,7 @@ void app_main(void) {
         }
         if (vibe_agent_tick(&v_status.agent_alert,now,v_model.recording || vibe_network_voice_active() || v_model.page==V_PROVISION || connection_prompt || v_status.switching))
             execute(V_AGENT_ALERT);
+        vibe_quota_expire(&v_quotas,now);
         unsigned info_pages=(v_prefs.weather_enabled && v_status.forecast.valid?4:0)+vibe_quota_pages(&v_quotas,now);
         if(v_model.info_pages!=info_pages){v_model.info_pages=info_pages;if(v_model.weather_page>=info_pages)v_model.weather_page=0;v_model.info_rotated_ms=now;}
         v_model.info_blocked=v_status.agent_alert.visible || connection_prompt || v_status.switching;

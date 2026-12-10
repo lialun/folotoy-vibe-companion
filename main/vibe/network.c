@@ -172,6 +172,10 @@ void vibe_send_json(const char *s) {
 void vibe_send_json_both(const char *s) {
     vibe_send_json_owned(s,vibe_network_generation(),V_DELIVERY_BOTH);
 }
+void vibe_send_json_take(char *s,bool both) {
+    uint32_t owner=both?vibe_network_generation():0;
+    if (vibe_outbound_take(tx_queue,s,owner,both?V_DELIVERY_BOTH:V_DELIVERY_PRIMARY)) vibe_network_wake();
+}
 void vibe_send_json_owned(const char *s,uint32_t owner,vibe_delivery_t delivery) {
     if (vibe_outbound_post(tx_queue,s,owner,delivery)) vibe_network_wake();
 }

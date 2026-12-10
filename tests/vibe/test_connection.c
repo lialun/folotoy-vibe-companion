@@ -5,6 +5,7 @@
 #include "voice_tx.h"
 #include "cJSON.h"
 #include "agent_alert.h"
+#include "quota.h"
 #include <time.h>
 #include <assert.h>
 #include <arpa/inet.h>
@@ -44,7 +45,7 @@ static bool vibe_voice_repair_request(uint64_t session,const uint32_t *frames,un
 static bool hello_authorized,hello_checked,hello_trusted;
 static vibe_trusted_computers_t v_computers;
 static bool v_legacy_computer;
-static unsigned char v_quotas[8];
+static vibe_quota_store_t v_quotas;
 static struct { bool ble_peer,provisioning,voice_feedback,peer,audio_ready,hotkey_ready,radio_pcm,voice_v2,voice_repair,voice_handshake,voice_interleave,audio_busy,computer_switch,switching;uint64_t switch_feedback_until;char notice[96];unsigned heartbeat_ms;uint64_t peer_seen_ms;char token[65];vibe_connection_request_t connection_request; vibe_agent_alert_t agent_alert; } v_status;
 static struct { bool recording,radio_active,screen_on;uint64_t last_activity_ms; } v_model;
 typedef struct { unsigned heartbeat;bool paired;char device[18]; } link_snapshot_t;
@@ -168,7 +169,35 @@ static void test_quick_switch(void) {
     }
     puts("Quick handover: trusted ownership, yield acknowledgement, held keys, voice tails, duplicate mirrors, stale requests, timeouts and revocation PASS");
 }
+static void test_notification_id_compatibility(void) {
+    const char *client="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const char *ids[]={"ABCDEF01-2345-6789-ABCD-EF0123456789","abcdef01-2345-6789-abcd-ef0123456789","AbCdEf01-2345-6789-aBcD-eF0123456789"};
+    char token[65],body[768];memset(token,'a',64);token[64]=0;
+    struct sockaddr_in from=endpoint(0xc0a80102,51001);
+    for(unsigned first=0;first<3;first++) {
+        reset(false);assert(vibe_trusted_put(&v_computers,client,token));
+        for(unsigned i=0;i<3;i++) {
+            const char *id=ids[(first+i)%3];reply[0]=0;
+            snprintf(body,sizeof(body),"{\"type\":\"agent.notify\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"id\":\"%s\",\"agent\":\"codex\",\"kind\":\"completed\",\"ttl_ms\":120000,\"expires\":4102444800}",client,token,id);
+            receive(2,body,from,i%2);
+            assert(strstr(reply,"accepted") && strstr(reply,id)); /* Echo the sender's spelling. */
+            assert(v_status.agent_alert.count==(i?0U:1U) && !owner_client[0] && !post_count);
+            if(!i) {assert(vibe_agent_tick(&v_status.agent_alert,now_ms,false));assert(vibe_agent_dismiss(&v_status.agent_alert));}
+            else assert(!vibe_agent_tick(&v_status.agent_alert,now_ms,false)); /* No duplicate chime after dismissal. */
+        }
+        const char *invalid[]={"abcdef0123456789abcdef0123456789","abcdef01-2345-6789-abcd-ef012345678g","abcdef01-2345-6789-abcd-ef0123456789x","abcdef01_2345-6789-abcd-ef0123456789",""};
+        for(unsigned i=0;i<sizeof(invalid)/sizeof(invalid[0]);i++) {
+            snprintf(body,sizeof(body),"{\"type\":\"notification.probe\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"id\":\"%s\"}",client,token,invalid[i]);
+            reply[0]=0;receive(2,body,from,i%2);assert(!reply[0] && !v_status.agent_alert.count);
+        }
+        snprintf(body,sizeof(body),"{\"type\":\"notification.probe\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"id\":\"%s\"}",client,token,ids[first]);
+        receive(2,body,from,first%2);assert(strstr(reply,"ready") && strstr(reply,ids[first]));
+        memset(strstr(body,token),'b',64);receive(2,body,from,false);assert(strstr(reply,"untrusted"));
+        assert(!vibe_connect_identity("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"));
+    }
+}
 static void test_notification_observers(void) {
+    test_notification_id_compatibility();
     reset(false);const char *a_id="11111111-1111-1111-1111-111111111111",*b_id="33333333-3333-3333-3333-333333333333";
     char a_token[65],b_token[65],body[768],status[400];memset(a_token,'a',64);a_token[64]=0;memset(b_token,'b',64);b_token[64]=0;
     assert(vibe_trusted_put(&v_computers,a_id,a_token) && vibe_trusted_put(&v_computers,b_id,b_token));

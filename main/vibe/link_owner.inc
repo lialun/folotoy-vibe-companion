@@ -11,7 +11,7 @@ static void select_owner_locked(const char *client,const char *token) {
     v_status.audio_ready=false;v_status.hotkey_ready=false;v_status.radio_pcm=false;
     v_status.voice_v2=false;v_status.voice_repair=false;v_status.voice_handshake=false;
     v_status.voice_interleave=false;v_status.voice_feedback=false;v_status.computer_switch=false;
-    memset(&v_quotas,0,sizeof(v_quotas));
+    vibe_quota_reset(&v_quotas);
     /* Every ownership path wakes the real display controller, including an
      * idle trusted claim. Ordinary heartbeats do not renew screen activity. */
     v_model.screen_on=true;v_model.last_activity_ms=owner_seen;

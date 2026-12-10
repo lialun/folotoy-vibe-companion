@@ -17,6 +17,7 @@ plays its existing chime. Voice retains priority. No cloud push account is neede
 | ZCode | hooks.enabled + hooks.events | Stop, PermissionRequest |
 | Gemini CLI | User command hooks | AfterAgent, Notification(ToolPermission) |
 | Qwen Code | User command hooks | Stop, PermissionRequest, supported question-only PreToolUse |
+| Antigravity IDE and CLI | Shared user command hook | Stop, classified as completion or failure |
 
 These are adapter capabilities, not a claim that every release or entry point
 has passed an end-to-end test. The app distinguishes detection, installation,
@@ -31,6 +32,30 @@ Existing exact-event retry filtering remains three seconds, with bounded desktop
 bookkeeping. There is no delayed candidate queue or cancellation hook.
 Ordinary tool successes/failures, generic idle, startup and resolved events do
 not generate alerts.
+
+## Antigravity quotas
+
+The Antigravity card in **Agent notifications** updates automatically. The
+companion queries the running standalone IDE and the separately installed
+`agy` 1.5.22 or later when each is available, at startup, on Passport
+connection or reconnection, and every five minutes after a successful query.
+The same signed-in account has
+one Antigravity result with the latest reading. Different accounts and
+unconfirmed account identities have separate results. Each result shows the
+available account, source, and query time.
+
+The companion sends one quota card per account result to a compatible Passport.
+A shared account uses the title **Antigravity**. Separate results are labeled
+**Antigravity IDE** and **Antigravity CLI**. Account addresses stay on the Mac.
+
+The companion reads the IDE's local service on demand. When the service supplies
+group totals, the card shows each group's five-hour and weekly windows, including
+their remaining percentages and reset times. Missing windows show as unavailable.
+An IDE that only supplies per-model quota shows those readings without assigning
+them a time window. IDE updates can change this private interface. Quota results
+are kept in memory and expire from the device cache; account addresses remain on the Mac.
+
+CLI probes cap output at 1 MiB and each command has a 15-second query deadline. On timeout, cancellation or oversized output, the companion requests termination, allows a short grace period, then force-stops its owned child/group when needed, waits for the child to exit and closes its pipe handles. The Claude status-line wrapper applies the same cleanup to its original command, with bounded non-blocking stdin delivery. Existing Agent services and the caller's process group are never selected for cleanup.
 
 ## Session names
 
@@ -70,6 +95,14 @@ rewriting that file. Custom configuration homes are honored when inherited by
 the app. A desktop app launched by Finder may not inherit terminal environment
 overrides; use the matching configuration home when launching the companion.
 
+Install Antigravity once for local IDE and CLI sessions. The companion adds
+one named `Stop` entry to the [shared global Hooks file](https://antigravity.google/docs/hooks/).
+Reopen the sessions after installation. A finished turn produces a completion
+alert. An execution error or reported execution limit produces a failure alert.
+Cancellation and stops with work still running produce no completion alert.
+Install Passport firmware with Antigravity support to receive these alerts.
+Both sources appear as **Antigravity** on Passport.
+
 Only callbacks that can produce an attention-seeking alert are installed:
 Codex 3, Claude Code 4, Qwen Code 3, Gemini CLI 2 and ZCode 2. Claude's fourth
 callback is limited to actual MCP form/URL requests; idle and duplicate delayed
@@ -100,6 +133,12 @@ checks the Agent adapter. Screen rendering and sound still require observation.
 The companion must be running, the computer awake, and the toy reachable.
 
 ## Transport, privacy and power
+
+Desktop emits lowercase UUID event IDs, including events from older helpers.
+The device accepts uppercase, lowercase and mixed-case UUID event IDs, echoes
+the received spelling in acknowledgements, and deduplicates their lowercase
+form per trusted computer across Wi-Fi/BLE retries. Computer identities and
+pairing credentials retain their existing validation rules.
 
 The universal app executable also supplies a bounded command-line hook helper;
 users need no Python, extra daemon or fixed port. The app listens on an
@@ -160,7 +199,7 @@ The adapter design combines [agent-notify](https://github.com/hellolib/agent-not
 in `assets/licenses/` and distributable packages. API contracts were checked
 against official Agent documentation and the OpenCode 2.2.5 plugin package.
 
-Host checks cover seven Agent mappings, selective/idempotent configuration
+Host checks cover eight Agent mappings, selective/idempotent configuration
 merge/removal, actual helper-process delivery after endpoint replacement,
 DSH continuation identity/error propagation, OpenCode root filtering and idle
 suppression, fixed-queue expiry/deduplication, and existing audio lifecycle

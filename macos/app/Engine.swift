@@ -82,6 +82,9 @@ final class Engine {
     private var computers:[PairedComputer]=[],computerRevision=""
     var onComputers:(([PairedComputer],String,String)->Void)?
     private var quotaCapable=false,quotaSamples:[AgentID:AgentQuotaSample]=[:],quotaSent:[AgentID:(String,Date)]=[:]
+    private var quotaProgress:[AgentID:(sample:String,next:Int)]=[:]
+    private var quotaDispatchAt=Date.distantPast
+    var onQuotaReconnect:(()->Void)?
     private var quotaAcceptanceReply:(([String:Any])->Void)?
     private var slowHeartbeat=false,lastReadiness=""
     private var powerHistory:PowerHistoryStore?
@@ -427,32 +430,56 @@ final class Engine {
                 self.send(["type":"quota.clear","token":self.token,"agent":agent.rawValue,"owner":old.owner,"sample":old.id])
             }
         }
+        self.quotaProgress=self.quotaProgress.filter { next[$0.key]?.id==$0.value.sample }
         self.quotaSamples=next;self.flushQuotas()
     } }
     private func flushQuotas() {
-        guard !powerSuspended,authenticated,quotaCapable,!paused,!active,Date().timeIntervalSince(lastSeen)<peerTimeout else{return}
+        guard !powerSuspended,authenticated,quotaCapable,!paused,!active,pending.isEmpty,radioTransfer==nil,
+              Date().timeIntervalSince(lastSeen)<peerTimeout else{return}
         let now=Date()
+        guard now>=quotaDispatchAt,transport != .bluetooth || bluetooth?.queuedWrites==0 else{return}
         for (agent,sample) in quotaSamples {
             if let sent=quotaSent[agent],sent.0==sample.id,now.timeIntervalSince(sent.1)<30 {continue}
-            guard var body=sample.wire(at:now) else{continue}
-            body["type"]="quota.cache";body["token"]=token
-            if send(body) {quotaSent[agent]=(sample.id,now)}
+            let packets=sample.wirePackets(at:now)
+            guard !packets.isEmpty else{continue}
+            var next=quotaProgress[agent]?.next ?? 0
+            while next<packets.count {
+                var body=packets[next]
+                body["type"]="quota.cache";body["token"]=token
+                guard send(body) else{break}
+                next+=1
+                // Quotas are background traffic. One segment per turn leaves
+                // control/ingress queues available for settings, diagnostics
+                // and station-list synchronization on either transport.
+                quotaDispatchAt=now.addingTimeInterval(0.25)
+                break
+            }
+            if next==packets.count {
+                quotaSent[agent]=(sample.id,now);quotaProgress[agent]=nil
+            } else {
+                // Resume after the last accepted packet when the BLE queue drains.
+                quotaProgress[agent]=(sample.id,next)
+            }
+            if now<quotaDispatchAt {return}
         }
     }
     func notifyAgent(_ event:AgentEvent) {
         work.async {
             guard !self.powerSuspended,!self.paused,!self.token.isEmpty,
                   (self.authenticated && self.agentCapable) || self.agentMulti else{return}
+            guard event.agent != .antigravity || self.agentMulti else { return }
             self.pruneAgentNotifications()
             guard self.agentPending.count<8 else{return}
             let expires=Date(timeIntervalSince1970:event.created+(self.agentMulti ? 120:10))
             guard expires>Date() else{return}
             let name=self.computers.first(where:{$0.id==self.clientID})?.name
+            // Older helper processes may still supply uppercase UUIDs.
+            let id=event.id.lowercased()
             var body=event.deviceBody
-            body.merge(["type":"agent.notify","id":event.id,"token":self.token,
+            body.merge(["type":"agent.notify","id":id,"token":self.token,
                         "computerLabel":PairedComputer.label(name?.isEmpty==false ? name!:PairedComputer.localName()),
                         "ttl_ms":self.agentMulti ? 120000:10000,"expires":expires.timeIntervalSince1970]){_,new in new}
-            self.agentPending[event.id]=(body,expires,.distantPast,0)
+            self.agentPending[id]=(body,expires,.distantPast,0)
             self.flushAgentNotifications()
         }
     }
@@ -574,7 +601,7 @@ final class Engine {
         guard let packet=Packet.parse(data) else { return }
         if case .event(let body)=packet,body["event"] as? String=="agent.reply" {
             guard !paused,!token.isEmpty,viaBLE || discovery.devices[device].map({LANSocket.sameEndpoint($0.endpoint,from)})==true,
-                  let id=body["id"] as? String,agentPending.removeValue(forKey:id) != nil else{return}
+                  let id=body["id"] as? String,agentPending.removeValue(forKey:id.lowercased()) != nil else{return}
             let ok=body["ok"] as? Bool==true
             DispatchQueue.main.async{self.onAgentResult?(ok ? "设备已接收提醒":body["state"] as? String=="disabled" ? "这台电脑的提醒已在设备上关闭":"设备未接受提醒")}
             return
@@ -655,7 +682,7 @@ final class Engine {
             quotaCapable=body["agentQuota"] as? Int==1
             weatherCapable=body["weatherCache"] as? Int==1;agentCapable=body["agentNotify"] as? Int==1;slowHeartbeat=body["idleHeartbeat"] as? Int==30
             state.powerAvailable=body["powerDiagnostics"] as? Int==1
-            if reconnect { recentEvents=[];settingsRevision=nil }
+            if reconnect { recentEvents=[];settingsRevision=nil;quotaSent.removeAll();quotaProgress.removeAll() }
             bootID=body["boot"] as? Int;ownerEpoch=advertisedOwner;ownerBoot=advertisedBoot
             computerSwitch.acquired();fastSwitchUntil=0
             let scope="\(device)/\(bootID ?? -1)"
@@ -669,6 +696,9 @@ final class Engine {
             state.connectionNotice="";noticeUntil=0
             if viaBLE { bleLastSeen=Date() } else { wifiLastSeen=Date() }
             updateTransport();state.address=transport.title
+            if reconnect {
+                DispatchQueue.main.async { [weak self] in self?.onQuotaReconnect?() }
+            }
             let revision=(body["settingsRevision"] as? NSNumber)?.uint32Value
             if (reconnect || (revision != nil && revision != settingsRevision)) && pending.isEmpty { request("config.get",extra:[:]) }
             return
@@ -1020,7 +1050,7 @@ final class Engine {
         authenticated=false;pairing=false;connectionMessage="";slowHeartbeat=false;wifiLastSeen = .distantPast;bleLastSeen = .distantPast;state.powerAvailable=false;state.powerLoading=false
         powerSamples.disconnected()
         if !preserveAlerts {agentPending.removeAll();agentMulti=false}
-        agentCapable=false;computerManagement=false;quotaCapable=false;quotaSent.removeAll();
+        agentCapable=false;computerManagement=false;quotaCapable=false;quotaSent.removeAll();quotaProgress.removeAll()
         cancelRadio(message)
         let interrupted = !pending.isEmpty
         if pending.values.contains(where:{$0.kind.hasPrefix("computers.")}) {
@@ -1056,6 +1086,57 @@ final class Engine {
             value.disconnect("yield",preserveAlerts:true);check(value.agentPending[id] != nil,"input handover retains bounded pending alerts")
             value.disconnect("manual");check(value.agentPending.isEmpty && !value.agentMulti,"manual disconnect clears notification authority")
         }
+        var legacy=AgentEvent(agent:.codex,kind:.completed,session:"legacy-helper",key:AgentEvent.digest("legacy"),project:"")
+        legacy.id="ABCDEF01-2345-6789-ABCD-EF0123456789"
+        value.work.sync {value.agentMulti=true;value.token=String(repeating:"a",count:64)}
+        value.notifyAgent(legacy)
+        value.work.sync {
+            let id=legacy.id.lowercased()
+            check(value.agentPending[id]?.body["id"] as? String==id,"old helper UUIDs are canonicalized in both wire body and retry queue")
+            let packet=Data([2])+(try! JSONSerialization.data(withJSONObject:["event":"agent.reply","id":legacy.id,"ok":true]))
+            value.processPacket(packet,from:sockaddr_in(),viaBLE:true)
+            check(value.agentPending.isEmpty,"uppercase acknowledgements resolve the canonical pending event")
+        }
+    }
+    static func testQuotaDispatch(_ check:(Bool,String)->Void) {
+        do {
+            let receiver=try LANSocket.open(),sender=try LANSocket.open()
+            defer {Darwin.close(receiver.descriptor);Darwin.close(sender.descriptor)}
+            let engine=Engine(preview:true)
+            var endpoint=Self.bleEndpoint;endpoint.sin_port=receiver.port.bigEndian
+            engine.device="aabbccddeeff";engine.clientID="11111111-1111-1111-1111-111111111111"
+            engine.token=String(repeating:"a",count:64);engine.authenticated=true;engine.quotaCapable=true
+            engine.peer=endpoint;engine.socketFD=sender.descriptor;engine.lastSeen=Date();engine.transport = .wifi
+            defer {engine.socketFD = -1}
+            let metrics=(0..<9).map {AgentQuotaMetric(label:"window \($0)",remaining:50,minutes:300)}
+            engine.quotaSamples[.codex]=AgentQuotaSample(id:"quota-dispatch",agent:.codex,owner:"test",captured:Date(),items:metrics)
+            func packets(wait:Bool=false)->[[String:Any]] {
+                let deadline=Date().addingTimeInterval(0.25)
+                var result=[[String:Any]](),bytes=[UInt8](repeating:0,count:2048)
+                while true {
+                    let count=Darwin.recv(receiver.descriptor,&bytes,bytes.count,0)
+                    if count<=0 {
+                        if wait && result.isEmpty && Date()<deadline {Thread.sleep(forTimeInterval:0.001);continue}
+                        return result
+                    }
+                    if let body=(try? JSONSerialization.jsonObject(with:Data(bytes[1..<count]))) as? [String:Any] {result.append(body)}
+                }
+            }
+            engine.pending["foreground"]=([:],1,Date(),"config.get")
+            engine.flushQuotas();check(packets().isEmpty,"quota upload waits for foreground configuration")
+            engine.pending.removeAll();engine.radioTransfer=RadioListTransfer()
+            engine.flushQuotas();check(packets().isEmpty,"quota upload cannot compete with station-list synchronization")
+            engine.radioTransfer=nil;engine.flushQuotas()
+            let first=packets(wait:true)
+            check(first.count==1 && first[0]["offset"] as? Int==0,"one quota segment per dispatch bounds device ingress pressure")
+            engine.flushQuotas();check(packets().isEmpty,"immediate callbacks cannot bypass quota pacing")
+            engine.quotaDispatchAt = .distantPast;engine.flushQuotas()
+            let second=packets(wait:true)
+            check(second.count==1 && second[0]["offset"] as? Int==4,"paced upload resumes the same observation at the next segment")
+            engine.quotaDispatchAt = .distantPast;engine.flushQuotas()
+            let third=packets(wait:true)
+            check(third.count==1 && third[0]["offset"] as? Int==8 && engine.quotaSent[.codex]?.0=="quota-dispatch","last segment completes background delivery bookkeeping")
+        } catch {check(false,"quota dispatch UDP regression: \(error.localizedDescription)")}
     }
     static func testPowerSampling(_ check:(Bool,String)->Void) {
         let directory=FileManager.default.temporaryDirectory.appendingPathComponent("vibe-power-engine-"+UUID().uuidString,isDirectory:true)

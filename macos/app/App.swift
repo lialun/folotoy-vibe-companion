@@ -170,7 +170,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     static func main() {
         if CommandLine.arguments.contains("--notify") {AgentBridge.run(quota:false);return}
         if CommandLine.arguments.contains("--quota") {AgentBridge.run(quota:true);return}
-        if let i=CommandLine.arguments.firstIndex(of:"--vibe-quota-hook"),CommandLine.arguments.count>i+1,CommandLine.arguments[i+1]=="opencode" {AgentBridge.run(quota:true,builtin:.opencode);return}
+        if let i=CommandLine.arguments.firstIndex(of:"--vibe-quota-hook"),CommandLine.arguments.count>i+1,let agent=AgentID(rawValue:CommandLine.arguments[i+1]),[AgentID.opencode,.dsh].contains(agent) {AgentBridge.run(quota:true,builtin:agent);return}
         if CommandLine.arguments.contains("--vibe-quota-statusline") { AgentQuotaHook.run();return }
         if CommandLine.arguments.contains("--agent-quota-probe") {
             guard let executable=AgentInstaller.executable(["codex"]),let sample=try? CodexQuotaProbe.read(executable:executable) else { print("unavailable");exit(1) }
@@ -184,6 +184,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         if CommandLine.arguments.contains("--permission-status") { print(Shortcut.permitted ? "granted" : "denied");return }
         if let i=CommandLine.arguments.firstIndex(of:"--radio-stream-tests"),i+1<CommandLine.arguments.count,let url=URL(string:CommandLine.arguments[i+1]) { exit(RadioTests.streaming(base:url)) }
         if CommandLine.arguments.contains("--self-test") { NativeTests.run();return }
+        if CommandLine.arguments.contains("--ble-radio-device-test") { exit(HardwareConnectionTests.runBLE(radioOnly:true)) }
         if CommandLine.arguments.contains("--ble-device-test") { exit(HardwareConnectionTests.runBLE()) }
         if CommandLine.arguments.contains("--quota-device-test") { exit(Engine.runQuotaDeviceTest(ble:CommandLine.arguments.contains("--ble-only"))) }
         let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate

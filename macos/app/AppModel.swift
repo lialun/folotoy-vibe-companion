@@ -86,6 +86,7 @@ final class AppModel: ObservableObject {
         agents=AgentCenter(preview:preview)
         engine=Engine(preview:preview,connectionPaused:connectionPaused)
         agents.deliverQuota={ [weak self] samples in self?.engine.updateAgentQuotas(samples) }
+        engine.onQuotaReconnect={ [weak self] in self?.agents.quota.refreshForConnection() }
         agents.deliver={ [weak self] event in self?.engine.notifyAgent(event) }
         engine.onAgentResult={ [weak self] message in self?.agents.message=message }
         if !preview {

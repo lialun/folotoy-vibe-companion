@@ -4,10 +4,67 @@ import Darwin
 enum AgentTests {
     static func run() {
         func check(_ pass:@autoclosure()->Bool,_ name:String) { if !pass() { fatalError("Agent test: "+name) } }
+        SubprocessCleanupTests.run { check($0,$1) }
+        let ideQuota = Data("""
+        {"response":{"groups":[{"displayName":"Gemini","buckets":[
+          {"window":"5h","remainingFraction":0,"resetTime":"2030-01-02T03:04:05Z"},
+          {"window":"weekly","remainingFraction":0.8,"disabled":true}
+        ]}]}}
+        """.utf8)
+        let ideRows = try! AntigravityQuota.grouped(ideQuota)
+        check(ideRows.first?.short?.fraction == 0 && ideRows.first?.short?.reset != nil,
+              "IDE quota preserves a measured zero and its reset")
+        check(ideRows.first?.weekly == nil, "disabled weekly quota is unavailable")
+        let cliQuota = Data("""
+        {"response":"Human-readable report","command":{"data":{"groups":[{"name":"Gemini","buckets":[
+          {"window":"weekly","remaining_fraction":0.625,"reset_time":"2030-01-02T03:04:05.123Z"},
+          {"window":"5h","remaining_fraction":1.2}
+        ]}]}}}
+        """.utf8)
+        let cliRows = try! AntigravityQuota.grouped(cliQuota)
+        check(cliRows.first?.weekly?.fraction == 0.625 && cliRows.first?.weekly?.reset != nil
+              && cliRows.first?.short == nil, "CLI accepts its JSON format and rejects out-of-range values")
+        let cliAccount = AntigravityQuota.accountFromCLI(Data("Signed in as Person@example.com (Google OAuth).".utf8))
+        check(cliAccount == "Person@example.com", "CLI account is read from the login status")
+        let ideAccount = AntigravityQuota.Snapshot(source: .ide, rows: ideRows, account: "person@example.com")
+        let same = AntigravityQuota.display([.ide: ideAccount,
+            .cli: .init(source: .cli, rows: cliRows, account: cliAccount)])
+        check(same.count == 1 && same.first?.title == "Antigravity" && same.first?.sources == [.ide, .cli],
+              "same signed-in account deduplicates across IDE and CLI")
+        let different = AntigravityQuota.display([.ide: ideAccount,
+            .cli: .init(source: .cli, rows: cliRows, account: "someone-else@example.com")])
+        check(different.map(\.title) == ["Antigravity IDE", "Antigravity CLI"],
+              "different accounts keep both quota snapshots")
+        let unknown = AntigravityQuota.display([.ide: ideAccount,
+            .cli: .init(source: .cli, rows: cliRows, account: nil)])
+        check(unknown.count == 2, "an unverified identity is never merged")
+        let reading = AntigravityQuota.Reading(fraction: 0.5, reset: Date().addingTimeInterval(3600))
+        let deviceRows = [AntigravityQuota.Row(id: "gemini", title: "Gemini", short: reading, weekly: reading, model: nil)]
+        let deviceIDE = AntigravityQuota.Snapshot(source: .ide, rows: deviceRows, account: "person@example.com")
+        var deviceCLI = AntigravityQuota.Snapshot(source: .cli, rows: deviceRows, account: "Person@example.com")
+        let sameDevice = AntigravityQuota.deviceSamples([.ide: deviceIDE, .cli: deviceCLI])
+        check(sameDevice.count == 1 && sameDevice.first?.deviceName == "Antigravity"
+              && sameDevice.first?.items.map(\.label) == ["Gemini 5h", "Gemini Weekly"],
+              "one Passport page per confirmed Antigravity account with group labels")
+        deviceCLI.account = "someone-else@example.com"
+        let separateDevice = AntigravityQuota.deviceSamples([.ide: deviceIDE, .cli: deviceCLI])
+        check(separateDevice.count == 2 && Set(separateDevice.map(\.agent)).count == 2,
+              "different Antigravity accounts reach Passport as distinct quota cards")
+        let modelQuota = Data("""
+        {"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[
+          {"label":"Gemini","quotaInfo":{"remainingFraction":0.5}},
+          {"label":"Disabled","disabled":true,"quotaInfo":{"remainingFraction":1}}
+        ]}}}
+        """.utf8)
+        let modelRows = try! AntigravityQuota.models(modelQuota)
+        check(modelRows.count == 1 && modelRows.first?.model?.fraction == 0.5
+              && modelRows.first?.short == nil && modelRows.first?.weekly == nil,
+              "older IDE model quotas do not claim a specific quota window")
         let payload:[String:Any]=["session_id":"session","cwd":"/tmp/project","turn_id":"turn","tool_name":"Bash"]
-        for agent in AgentID.allCases {
+        for agent in AgentID.allCases where agent != .antigravity {
             let event=AgentEvent.parse(agent:agent,event:agent == .gemini ? "AfterAgent" : "Stop",payload:payload)
             check(event?.kind == .completed && event?.project=="project","completion mapping "+agent.rawValue)
+            check(event!.id==event!.id.lowercased() && UUID(uuidString:event!.id) != nil,"new event UUIDs are canonical "+agent.rawValue)
             let data=try! JSONEncoder().encode(event!)
             check(!String(data:data,encoding:.utf8)!.contains("/tmp"),"no full directory in normalized event")
         }
@@ -20,6 +77,41 @@ enum AgentTests {
         check(AgentEvent.parse(agent:.claude,event:"Notification",payload:["notification_type":"auth_success"])==nil,"ignore authentication notices")
         check(AgentEvent.parse(agent:.gemini,event:"Notification",payload:["notification_type":"ToolPermission"])?.kind == .approval,"Gemini approval")
         check(AgentEvent.parse(agent:.zcode,payload:["hookEventName":"Stop","sessionId":"s"])?.kind == .completed,"ZCode camelCase")
+        let ideStop: [String: Any] = ["hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL",
+            "fullyIdle": true, "conversationId": "ide-conversation", "lastUserInput": "private prompt"]
+        let cliStop: [String: Any] = ["hook_event_name": "Stop", "termination_reason": "error",
+            "fully_idle": true, "conversation_id": "cli-conversation", "error": "private error"]
+        let ideEvent = AgentEvent.parse(agent: .antigravity, payload: ideStop)
+        let cliEvent = AgentEvent.parse(agent: .antigravity, payload: cliStop)
+        check(ideEvent?.kind == .completed && ideEvent?.session == "ide-conversation",
+              "Antigravity IDE completion and conversation")
+        check(cliEvent?.kind == .failed && cliEvent?.session == "cli-conversation",
+              "Antigravity CLI failure and conversation")
+        let cliWire = try! JSONSerialization.data(withJSONObject: cliEvent!.deviceBody)
+        check(cliEvent?.deviceBody["agent"] as? String == AgentID.custom("antigravity").rawValue
+              && String(decoding: cliWire, as: UTF8.self).contains("Antigravity")
+              && !String(decoding: cliWire, as: UTF8.self).contains("private"), "Antigravity wire omits error details")
+        for reason in ["USER_CANCELED", "TERMINAL_STEP_TYPE", "UNKNOWN"] {
+            let event = AgentEvent.parse(agent: .antigravity, event: "Stop",
+                                         payload: ["terminationReason": reason, "fullyIdle": true])
+            check(event == nil, "Antigravity does not misclassify \(reason)")
+        }
+        check(AgentEvent.parse(agent: .antigravity, event: "Stop",
+                               payload: ["terminationReason": "NO_TOOL_CALL", "fullyIdle": false]) == nil,
+              "Antigravity still has ongoing work")
+        let foreignHook: [String: Any] = ["other": ["Stop": [["type": "command", "command": "other"]]]]
+        let agyHooks = try! AgentInstaller.merged(foreignHook, agent: .antigravity, install: true)
+        let managedHook = agyHooks["vibe-companion-antigravity"] as? [String: Any]
+        let stop = managedHook?["Stop"] as? [[String: Any]]
+        check(stop?.count == 1 && stop?.first?["timeout"] as? Int == 2,
+              "Antigravity uses one native flat Stop hook with a seconds timeout")
+        check(NSDictionary(dictionary: agyHooks).isEqual(to: try! AgentInstaller.merged(agyHooks, agent: .antigravity, install: true)),
+              "Antigravity installation is idempotent")
+        check(NSDictionary(dictionary: foreignHook).isEqual(to: try! AgentInstaller.merged(agyHooks, agent: .antigravity, install: false)),
+              "Antigravity uninstall preserves other named hooks")
+        check((try? AgentInstaller.merged(["vibe-companion-antigravity": foreignHook["other"]!],
+                                         agent: .antigravity, install: true)) == nil,
+              "Antigravity preserves a foreign hook with the same name")
         check(AgentInstaller.events(.codex).count==3,"Codex installs only three alert callbacks")
         let legacyEvents=["SessionStart","UserPromptSubmit","PermissionRequest","Stop","PreToolUse","PostToolUse","Interrupt","SessionEnd"]
         let legacyHooks=Dictionary(uniqueKeysWithValues:legacyEvents.map { event in
@@ -147,8 +239,8 @@ enum AgentTests {
         let custom=AgentReceiver(endpoint:publicEndpoint)
         try! custom.start(quota:{customQuotas.append($0)}) {customEvents.append($0)}
         defer{try? FileManager.default.removeItem(at:publicEndpoint)}
-        func publicCall(_ flag:String,_ body:[String:Any]) {
-            let child=Process();child.executableURL=Bundle.main.executableURL;child.arguments=[flag]
+        func publicCall(_ flag:String,_ body:[String:Any],extra:[String]=[]) {
+            let child=Process();child.executableURL=Bundle.main.executableURL;child.arguments=[flag]+extra
             var env=ProcessInfo.processInfo.environment;env["VIBE_AGENT_ENDPOINT"]=publicEndpoint.path;child.environment=env
             let input=Pipe(),output=Pipe();child.standardInput=input;child.standardOutput=output
             try! child.run();input.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject:body));try! input.fileHandleForWriting.close();child.waitUntilExit()
@@ -160,8 +252,52 @@ enum AgentTests {
         while (customEvents.isEmpty || customQuotas.isEmpty) && Date()<publicDeadline {RunLoop.current.run(until:Date().addingTimeInterval(0.01))}
         check(customEvents.first?.displayTitle=="Company Agent" && customEvents.first?.kind == .approval,"public notification helper IPC round trip")
         check(customQuotas.first?.items.first?.remaining==42.5 && customQuotas.first?.agent==customEvents.first?.agent,"public quota helper round trip shares opaque source identity")
+        let longLabels=(0..<AgentQuotaSample.maxItems).map { String(repeating:"\\",count:22)+String(format:"%02d",$0) }
+        publicCall("--quota",["schema":1,"source":"test-company","name":"Company Agent","sample_id":"many",
+            "observed_at":Date().timeIntervalSince1970,"items":longLabels.map {
+                ["label":$0,"amount":"123456789012.34","currency":"USD"] as [String:Any]
+            }])
+        let manyDeadline=Date().addingTimeInterval(2)
+        while customQuotas.count<2 && Date()<manyDeadline {RunLoop.current.run(until:Date().addingTimeInterval(0.01))}
+        check(customQuotas.last?.items.map(\.label)==longLabels,"the real public bridge retains all 32 quota metrics")
+        publicCall("--vibe-quota-hook",["schema":1,"source":"dsh-deepseek","name":"DSH - DeepSeek","account":"opaque-account","sample_id":"dsh-p1","observed_at":Date().timeIntervalSince1970,"items":[["label":"Balance USD","amount":"12.50","currency":"USD"]]],extra:["dsh"])
+        let dshDeadline=Date().addingTimeInterval(2)
+        while !customQuotas.contains(where:{$0.agent == .dsh}) && Date()<dshDeadline {RunLoop.current.run(until:Date().addingTimeInterval(0.01))}
+        check(customQuotas.contains(where:{$0.agent == .dsh && $0.items.first?.amount=="12.50"}),"real DSH helper process forwards to builtin balance identity")
+        let profiles=tempDSHProfiles(file)
+        defer{try? FileManager.default.removeItem(at:profiles)}
+        check(!AgentInstaller.dshInstalled(profiles:profiles),"staging a DSH bundle alone is not installation")
+        let profile=profiles.appendingPathComponent("desktop"),package=profile.appendingPathComponent("node_modules/vibe-companion-dsh")
+        try! FileManager.default.createDirectory(at:package,withIntermediateDirectories:true)
+        try! Data("{\"dsh\":{\"profile\":{\"bundles\":[\"vibe-companion-dsh\"]}}}".utf8).write(to:profile.appendingPathComponent("package.json"))
+        try! Data("{\"name\":\"vibe-companion-dsh\",\"main\":\"index.js\",\"dsh\":{\"bundle\":{\"patch\":\"cordis.patch.yml\"}}}".utf8).write(to:package.appendingPathComponent("package.json"))
+        try! Data().write(to:package.appendingPathComponent("index.js"))
+        check(!AgentInstaller.dshInstalled(profiles:profiles),"missing DSH patch cannot authorize quota samples")
+        try! Data().write(to:package.appendingPathComponent("cordis.patch.yml"))
+        check(AgentInstaller.dshInstalled(profiles:profiles),"registered DSH desktop bundle with entry and patch is installed")
         withExtendedLifetime(custom){}
         withExtendedLifetime((first,second)){}
-        print("Agent host tests: PASS (seven mappings, config merge/uninstall, real helper, dynamic IPC port)")
+        var agyKind: AgentKind?
+        let agyReceiver = AgentReceiver(endpoint: endpoint)
+        try! agyReceiver.start { agyKind = $0.kind }
+        let agy = Process()
+        agy.executableURL = Bundle.main.executableURL
+        agy.arguments = [AgentInstaller.marker, "antigravity", "Stop"]
+        agy.environment = environment
+        let agyInput = Pipe(), agyOutput = Pipe()
+        agy.standardInput = agyInput
+        agy.standardOutput = agyOutput
+        try! agy.run()
+        agyInput.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject: cliStop))
+        try! agyInput.fileHandleForWriting.close()
+        agy.waitUntilExit()
+        let agyReply = try! JSONSerialization.jsonObject(with: agyOutput.fileHandleForReading.readDataToEndOfFile()) as? [String: String]
+        check(agy.terminationStatus == 0 && agyReply == ["decision": "stop"], "Antigravity helper permits normal stopping")
+        let agyDeadline = Date().addingTimeInterval(2)
+        while agyKind == nil && Date() < agyDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+        check(agyKind == .failed, "Antigravity failure reaches the Mac receiver through the hook subprocess")
+        withExtendedLifetime(agyReceiver) {}
+        print("Agent host tests: PASS (eight mappings, config merge/uninstall, real helpers, dynamic IPC port)")
     }
+    private static func tempDSHProfiles(_ base:URL)->URL {base.appendingPathExtension("dsh-profiles")}
 }

@@ -3,6 +3,8 @@
 #endif
 #include "power.h"
 #include "power_stats.h"
+#include "cJSON.h"
+#include "messages.h"
 #include "bsp_battery.h"
 #include "bsp_button.h"
 #include "esp_pm.h"
@@ -13,6 +15,7 @@
 #include "driver/usb_serial_jtag.h"
 #include "freertos/FreeRTOS.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static esp_sleep_context_t sleep_context;
@@ -84,11 +87,14 @@ static ssize_t lock_cookie_write(void *cookie,const char *bytes,size_t length) {
     return lock_write(cookie,bytes,(int)length);
 }
 #endif
-cJSON *vibe_power_reply(const char *id, bool reset) {
+char *vibe_power_reply(const char *id, bool reset) {
     /* Reuse allocator counters, before allocating the diagnostic response.
      * Match the 8-bit heap used for audio/decoder/cache allocations. */
     multi_heap_info_t heap;
     heap_caps_get_info(&heap,MALLOC_CAP_8BIT);
+    unsigned control_caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA|MALLOC_CAP_8BIT;
+    size_t dma_free=heap_caps_get_free_size(control_caps);
+    size_t dma_largest=heap_caps_get_largest_free_block(control_caps);
     uint64_t now=esp_timer_get_time();
     portENTER_CRITICAL(&stats_mux);
     if (reset) {
@@ -100,31 +106,6 @@ cJSON *vibe_power_reply(const char *id, bool reset) {
     portEXIT_CRITICAL(&stats_mux);
     if (s.blank && now>=s.blank_since_us) s.blank_us+=now-s.blank_since_us;
     if (s.radio && now>=s.radio_since_us) s.radio_us+=now-s.radio_since_us;
-    cJSON *o=cJSON_CreateObject();
-    if (!o) return NULL;
-    cJSON_AddStringToObject(o,"event","power.reply"); cJSON_AddStringToObject(o,"id",id);
-    cJSON_AddNumberToObject(o,"elapsed_ms",(now-s.started_us)/1000);
-    cJSON_AddNumberToObject(o,"uptime_ms",now/1000);
-    cJSON_AddNumberToObject(o,"voice_ms",s.voice_us/1000);
-    cJSON_AddNumberToObject(o,"voice_sessions",s.voice_sessions);
-    cJSON_AddNumberToObject(o,"last_voice_ms",s.last_voice_us/1000);
-    cJSON_AddNumberToObject(o,"radio_ms",s.radio_us/1000);
-    cJSON_AddNumberToObject(o,"sleep_ms",s.sleep_us/1000);
-    cJSON_AddNumberToObject(o,"blank_ms",s.blank_us/1000);
-    cJSON_AddNumberToObject(o,"blank_sleep_ms",s.blank_sleep_us/1000);
-    cJSON_AddNumberToObject(o,"longest_ms",s.longest_us/1000);
-    cJSON_AddNumberToObject(o,"sleeps",s.sleeps); cJSON_AddNumberToObject(o,"rejects",s.rejects);
-    cJSON_AddBoolToObject(o,"usb_host",usb_serial_jtag_is_connected());
-    cJSON_AddBoolToObject(o,"key_wake",bsp_button_idle_wakeup_armed());
-    cJSON_AddNumberToObject(o,"battery",bsp_battery_soc());
-    cJSON_AddNumberToObject(o,"millivolts",bsp_battery_mv());
-    cJSON *memory=cJSON_AddObjectToObject(o,"heap");
-    if (memory) {
-        cJSON_AddNumberToObject(memory,"free",heap.total_free_bytes);
-        cJSON_AddNumberToObject(memory,"used",heap.total_allocated_bytes);
-        cJSON_AddNumberToObject(memory,"largest",heap.largest_free_block);
-        cJSON_AddNumberToObject(memory,"min_free",heap.minimum_free_bytes);
-    }
     lock_text_t locks={0};
 #ifdef __GLIBC__
     FILE *stream=fopencookie(&locks,"w",(cookie_io_functions_t){.write=lock_cookie_write});
@@ -134,8 +115,44 @@ cJSON *vibe_power_reply(const char *id, bool reset) {
     if (stream) {
         setvbuf(stream,NULL,_IONBF,0);
         esp_pm_dump_locks(stream); fclose(stream);
-        cJSON_AddStringToObject(o,"locks",locks.text);
-        cJSON_AddBoolToObject(o,"locks_truncated",locks.truncated);
+
     }
-    return o;
+    else locks.truncated=true;
+    /* One bounded output allocation: no response DOM, grow/realloc buffer or
+     * duplicated lock string. The SDK FILE is closed before this allocation. */
+    char *out=malloc(VIBE_JSON_MAX+1);if (!out) return NULL;
+    unsigned used=0;int n=snprintf(out,VIBE_JSON_MAX+1,"{\"event\":\"power.reply\",\"id\":");
+    if (n<0 || n>VIBE_JSON_MAX) {free(out);return NULL;}used=(unsigned)n;
+    cJSON quoted={.type=cJSON_String,.valuestring=(char *)id};
+    if (!cJSON_PrintPreallocated(&quoted,out+used,VIBE_JSON_MAX+1-used,false)) {free(out);return NULL;}
+    used+=(unsigned)strlen(out+used);
+#define U64(value) ((unsigned long long)(value))
+    n=snprintf(out+used,VIBE_JSON_MAX+1-used,
+        ",\"elapsed_ms\":%llu,\"uptime_ms\":%llu,\"voice_ms\":%llu,\"voice_sessions\":%u,"
+        "\"last_voice_ms\":%llu,\"radio_ms\":%llu,\"sleep_ms\":%llu,\"blank_ms\":%llu,"
+        "\"blank_sleep_ms\":%llu,\"longest_ms\":%llu,\"sleeps\":%u,\"rejects\":%u,"
+        "\"usb_host\":%s,\"key_wake\":%s,\"battery\":%d,\"millivolts\":%d,"
+        "\"heap\":{\"free\":%llu,\"used\":%llu,\"largest\":%llu,\"min_free\":%llu,"
+        "\"dma_free\":%llu,\"dma_largest\":%llu},\"locks\":",
+        U64((now-s.started_us)/1000),U64(now/1000),U64(s.voice_us/1000),(unsigned)s.voice_sessions,
+        U64(s.last_voice_us/1000),U64(s.radio_us/1000),U64(s.sleep_us/1000),U64(s.blank_us/1000),
+        U64(s.blank_sleep_us/1000),U64(s.longest_us/1000),(unsigned)s.sleeps,(unsigned)s.rejects,
+        usb_serial_jtag_is_connected()?"true":"false",bsp_button_idle_wakeup_armed()?"true":"false",
+        bsp_battery_soc(),bsp_battery_mv(),U64(heap.total_free_bytes),U64(heap.total_allocated_bytes),
+        U64(heap.largest_free_block),U64(heap.minimum_free_bytes),U64(dma_free),U64(dma_largest));
+#undef U64
+    if (n<0 || (unsigned)n>=VIBE_JSON_MAX+1-used) {free(out);return NULL;}used+=(unsigned)n;
+    quoted.valuestring=locks.text;
+    /* Keep whole lock rows, reserving space for the closing diagnostic flag.
+     * Arbitrary escaped IDs/lock names must never produce a partial JSON reply. */
+    while (!cJSON_PrintPreallocated(&quoted,out+used,(int)(VIBE_JSON_MAX+1-used)-48,false)) {
+        char *last=strrchr(locks.text,'\n');
+        if (!last) {if (!locks.text[0]) {free(out);return NULL;}locks.text[0]=0;}
+        else *last=0;
+        locks.truncated=true;
+    }
+    used+=(unsigned)strlen(out+used);
+    n=snprintf(out+used,VIBE_JSON_MAX+1-used,",\"locks_truncated\":%s}",locks.truncated?"true":"false");
+    if (n<0 || (unsigned)n>=VIBE_JSON_MAX+1-used) {free(out);return NULL;}
+    return out;
 }

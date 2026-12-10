@@ -3,13 +3,13 @@ import Foundation
 // Explicit USB-authorized acceptance helper. Uses the existing credential and
 // engine with no LAN socket; never pairs, fabricates approval or changes values.
 enum HardwareConnectionTests {
-    static func runBLE()->Int32 {
+    static func runBLE(radioOnly:Bool=false)->Int32 {
         guard let id=UserDefaults.standard.string(forKey:"device"),PairingStore.load(id) != nil else {
             print("BLE device test requires an already-authorized device");return 2
         }
         setbuf(stdout,nil)
         let engine=Engine(lanEnabled:false)
-        var settingsRead=false,settingsSaved=false,radioRead=false,agentAccepted=false,startedAgent=false
+        var settingsRead=false,settingsSaved=false,radioRead=false,agentAccepted=false,startedAgent=radioOnly
         var firstConnected:Date?,lastConnected=Date.distantPast,failed=false,lastStatus=""
         engine.onState={ state in
             let status="\(state.message) | BLE: \(state.bluetoothStatus) | found=\(state.devices.count)"
@@ -25,7 +25,7 @@ enum HardwareConnectionTests {
         engine.onSettings={ prefs,source in
             guard source==id,!settingsRead else { return }
             settingsRead=true;print("BLE-only settings read")
-            engine.save(prefs,changes:["brightness":prefs.brightness])
+            if !radioOnly { engine.save(prefs,changes:["brightness":prefs.brightness]) }
         }
         engine.onResult={ ok,message in
             if ok { settingsSaved=true;print("BLE-only settings acknowledged") }
@@ -45,9 +45,10 @@ enum HardwareConnectionTests {
             }
             let complete=firstConnected.map { Date().timeIntervalSince($0)>60 } ?? false
             if Date()>=deadline || failed || complete {
-                let success=complete && !failed && settingsRead && settingsSaved && radioRead && agentAccepted && Date().timeIntervalSince(lastConnected)<3
+                let success=complete && !failed && settingsRead && radioRead && (radioOnly || (settingsSaved && agentAccepted)) && Date().timeIntervalSince(lastConnected)<3
                 clock.cancel();engine.stop()
-                print("BLE-only acceptance: settings=\(settingsRead) saved=\(settingsSaved) radio=\(radioRead) agent=\(agentAccepted) stable=\(success)")
+                if radioOnly { print("BLE-only read acceptance: settings=\(settingsRead) radio=\(radioRead) stable=\(success); settings write and Agent reminder skipped") }
+                else { print("BLE-only acceptance: settings=\(settingsRead) saved=\(settingsSaved) radio=\(radioRead) agent=\(agentAccepted) stable=\(success)") }
                 DispatchQueue.main.asyncAfter(deadline:.now()+1) { exit(success ? 0 : 1) }
             }
         }

@@ -59,6 +59,8 @@ void vibe_snapshot(vibe_model_t *m, vibe_prefs_t *p, vibe_status_t *s);
 bool vibe_save_prefs(void);
 void vibe_send_json(const char *json);
 void vibe_send_json_both(const char *json);
+/* Consumes a heap buffer without copying; sender owns it after this call. */
+void vibe_send_json_take(char *json,bool both);
 void vibe_send_json_owned(const char *json,uint32_t owner,vibe_delivery_t delivery);
 uint32_t vibe_network_generation(void);
 esp_err_t vibe_network_init(void);

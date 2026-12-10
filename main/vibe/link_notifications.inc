@@ -4,7 +4,8 @@ static bool notification_receive(cJSON *o,const struct sockaddr_in *from,bool bl
     const char *type=link_string(o,"type");
     if(!type || (strcmp(type,"agent.notify") && strcmp(type,"notification.probe")))return false;
     const char *client=link_string(o,"client"),*token=link_string(o,"token"),*id=link_string(o,"id");
-    if(!vibe_connect_identity(client) || !vibe_connect_identity(id))return true;
+    char event_id[37];
+    if(!vibe_connect_identity(client) || !vibe_agent_event_id(id,event_id))return true;
     const char *state="untrusted";bool allowed=false;
     xSemaphoreTake(v_mutex,portMAX_DELAY);
     int index=vibe_trusted_index(&v_computers,client);

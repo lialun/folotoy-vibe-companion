@@ -31,6 +31,7 @@ struct AgentQuotaMetric:Codable,Equatable {
 }
 struct AgentQuotaSample:Codable,Equatable,Identifiable {
     static let interval:TimeInterval=300, lifetime:TimeInterval=930
+    static let maxItems=32, segmentSize=4
     var id=UUID().uuidString
     let agent:AgentID,owner:String
     var captured:Date
@@ -48,20 +49,32 @@ struct AgentQuotaSample:Codable,Equatable,Identifiable {
     func valid(at now:Date)->Bool {
         Self.ascii(id,64) && Self.ascii(owner,64) && captured.timeIntervalSince1970.isFinite &&
         captured.timeIntervalSince(now)<=5 && now.timeIntervalSince(captured)<Self.lifetime &&
-        Self.ascii(deviceName,32) && !items.isEmpty && items.count<=4 && items.allSatisfy{$0.valid(at:captured)}
+        Self.ascii(deviceName,32) && !items.isEmpty && items.count<=Self.maxItems && items.allSatisfy{$0.valid(at:captured)}
     }
-    func wire(at now:Date)->[String:Any]? {
-        let rows=live(at:now);guard !rows.isEmpty else{return nil}
+    func wirePackets(at now:Date)->[[String:Any]] {
+        guard items.count<=Self.maxItems,!live(at:now).isEmpty else{return []}
+        // Segment boundaries and item offsets must stay stable across retries,
+        // even if a window resets before the receiver has the complete sample.
+        let rows=items
         let age=max(0,Int(now.timeIntervalSince(captured)*1000)),ttl=Int(Self.lifetime*1000)-age
-        guard ttl>0 else{return nil}
-        return ["schema":1,"agent":agent.rawValue,"name":deviceName,"sample":id,"owner":owner,
-                "stamp":Int(captured.timeIntervalSince1970*1000),"age_ms":age,"ttl_ms":ttl,
-                "items":rows.map { row -> [String:Any] in
-                    var r:[String:Any]=["kind":row.kind,"label":row.label,"reset_ms":row.resetsAt.map{max(1,Int(($0-now.timeIntervalSince1970)*1000))} ?? 0]
-                    if row.kind==1 { r["remaining"]=max(row.remaining>0 ? 1:0,Int((row.remaining*100).rounded()));r["minutes"]=row.minutes }
-                    else {r["amount"]=row.amount;r["currency"]=row.currency}
-                    return r
-                }]
+        guard ttl>0 else{return []}
+        let segmented=rows.count>Self.segmentSize
+        let header:[String:Any]=["schema":segmented ? 2:1,"agent":agent.rawValue,"name":deviceName,"sample":id,"owner":owner,
+                                "stamp":Int(captured.timeIntervalSince1970*1000),"age_ms":age,"ttl_ms":ttl]
+        return stride(from:0,to:rows.count,by:Self.segmentSize).map { offset in
+            var packet=header
+            if segmented {
+                packet["offset"]=offset
+                packet["total"]=rows.count
+            }
+            packet["items"]=rows[offset..<min(offset+Self.segmentSize,rows.count)].map { row -> [String:Any] in
+                var r:[String:Any]=["kind":row.kind,"label":row.label,"reset_ms":row.resetsAt.map{max(1,Int(($0-now.timeIntervalSince1970)*1000))} ?? 0]
+                if row.kind==1 { r["remaining"]=max(row.remaining>0 ? 1:0,Int((row.remaining*100).rounded()));r["minutes"]=row.minutes }
+                else {r["amount"]=row.amount;r["currency"]=row.currency}
+                return r
+            }
+            return packet
+        }
     }
     static func codex(_ result:[String:Any],owner:String,at now:Date=Date())->AgentQuotaSample? {
         let buckets=result["rateLimitsByLimitId"] as? [String:Any]
@@ -99,9 +112,8 @@ struct AgentQuotaSample:Codable,Equatable,Identifiable {
 }
 
 enum AgentQuotaTiming {
-    static func due(now:Date,lastActivity:Date?,next:Date,busy:Bool)->Bool {
-        guard let activity=lastActivity else{return false}
-        return !busy && now>=next && now>=activity && now.timeIntervalSince(activity)<600
+    static func due(now:Date,next:Date,busy:Bool)->Bool {
+        !busy && now>=next
     }
     static func retry(_ failures:Int)->TimeInterval {min(1200,300*pow(2,Double(max(1,min(3,failures)))))}
 }
@@ -123,6 +135,10 @@ struct QuotaPollSchedule {
     mutating func cancel() {
         guard inFlight else {return};next=previous;inFlight=false
     }
+    mutating func requestNow() {
+        // A request already in flight also supplies the reconnecting device.
+        if !inFlight { next = .distantPast }
+    }
     mutating func finish(success:Bool,now:Date) {
         guard inFlight else {return};inFlight=false
         if success {failures=0}
@@ -135,19 +151,58 @@ final class AgentQuotaCenter {
     private let log=Logger(subsystem:"io.github.vibecompanion.mac",category:"agent-quota")
     private var timer:DispatchSourceTimer?
     private var installed:Set<AgentID>=[]
-    private var lastActivity:[AgentID:Date]=[:]
     private var next:[AgentID:Date]=[:]
     private var codexSchedule=QuotaPollSchedule()
+    private var antigravitySchedule=QuotaPollSchedule()
+    private var antigravityIntegration:AgentIntegration?
+    private var antigravityTask:Task<Void,Never>?
     private var pendingClaude:AgentQuotaSample?
     private(set) var samples:[AgentID:AgentQuotaSample]=[:]
+    private var liveCounts:[AgentID:Int]=[:]
     private var codexExecutable:URL?
-    private var stopped=false,codexEndedAt=Date.distantPast,scanning=false,nextScan=Date.distantPast
+    private var stopped=false
     private var workCancellation=QuotaProbeCancellation()
+    private let probe:(URL,QuotaProbeCancellation)throws->AgentQuotaSample
+    private let probeAntigravity:(AgentIntegration) async -> [AntigravityQuota.Source: AntigravityQuota.Snapshot]
     var onChange:(([AgentQuotaSample])->Void)?
+    var onAntigravityChange:(([AntigravityQuota.Source: AntigravityQuota.Snapshot])->Void)?
+    var onRefreshRequest:((Date)->Void)?
+    private(set) var antigravitySnapshots:[AntigravityQuota.Source: AntigravityQuota.Snapshot]=[:]
+    init(probe:@escaping (URL,QuotaProbeCancellation)throws->AgentQuotaSample = {try CodexQuotaProbe.read(executable:$0,cancellation:$1)},
+         probeAntigravity:@escaping (AgentIntegration) async -> [AntigravityQuota.Source: AntigravityQuota.Snapshot] = AntigravityQuota.query) {
+        self.probe=probe
+        self.probeAntigravity=probeAntigravity
+    }
     func configure(_ rows:[AgentIntegration]) {
-        installed=Set(rows.filter{$0.installed}.map{$0.agent});codexExecutable=rows.first{$0.agent == .codex}?.executable
+        installed=Set(rows.filter{$0.installed}.map{$0.agent})
+        let executable=rows.first{$0.agent == .codex && $0.installed}?.executable
+        if executable != codexExecutable {
+            workCancellation.cancel();workCancellation=QuotaProbeCancellation();codexSchedule=QuotaPollSchedule()
+        }
+        codexExecutable=executable
+        let antigravity=rows.first { $0.agent == .antigravity && $0.detected }
+        if antigravity?.application != antigravityIntegration?.application || antigravity?.executable != antigravityIntegration?.executable {
+            antigravityTask?.cancel()
+            antigravityTask=nil
+            antigravitySchedule=QuotaPollSchedule()
+            if let previous=antigravityIntegration {
+                var retained=antigravitySnapshots
+                if antigravity?.application != previous.application { retained[.ide]=nil }
+                if antigravity?.executable != previous.executable { retained[.cli]=nil }
+                publishAntigravity(retained)
+            }
+        }
+        antigravityIntegration=antigravity
         samples=samples.filter{$0.key.isCustom || installed.contains($0.key)};if !installed.contains(.claude){pendingClaude=nil};publish()
-        startTimer()
+        startTimer();tick()
+    }
+    func refreshForConnection(now:Date=Date()) {
+        guard !stopped else{return}
+        codexSchedule.requestNow()
+        antigravitySchedule.requestNow()
+        onRefreshRequest?(now)
+        publish(now:now)
+        tick(now:now)
     }
     private func startTimer() {
         guard !stopped,timer==nil else{return}
@@ -156,7 +211,8 @@ final class AgentQuotaCenter {
     }
     func suspend() {
         stopped=true;timer?.cancel();timer=nil;workCancellation.cancel()
-        codexSchedule.cancel();scanning=false;nextScan = .distantPast
+        codexSchedule.cancel()
+        antigravityTask?.cancel();antigravityTask=nil;antigravitySchedule.cancel()
     }
     func resume(now:Date=Date()) {
         if stopped { workCancellation=QuotaProbeCancellation() }
@@ -164,8 +220,7 @@ final class AgentQuotaCenter {
     }
     func activity(_ activity:AgentQuotaActivity,now:Date=Date()) {
         guard installed.contains(activity.agent),abs(now.timeIntervalSince1970-activity.created)<15,activity.session.count==64 else{return}
-        if activity.active {lastActivity[activity.agent]=now}
-        else {lastActivity.removeValue(forKey:activity.agent);if activity.agent == .codex{codexEndedAt=now}}
+        // Backward-compatible with older helpers; activity never gates polling.
         tick(now:now)
     }
     func accept(_ incoming:AgentQuotaSample,now:Date=Date()) {
@@ -173,50 +228,36 @@ final class AgentQuotaCenter {
         guard samples[incoming.agent]?.id != incoming.id else{return}
         if let current=samples[incoming.agent],current.captured>incoming.captured{return}
         if incoming.agent == .claude {
-            lastActivity[.claude]=now
             if let current=samples[.claude],current.owner==incoming.owner,now<(next[.claude] ?? .distantPast) {
                 if pendingClaude == nil || pendingClaude!.captured<=incoming.captured {pendingClaude=incoming}
                 return
             }
             pendingClaude=nil;next[.claude]=now.addingTimeInterval(AgentQuotaSample.interval)
         }
-        samples[incoming.agent]=incoming;if !incoming.agent.isCustom && incoming.agent != .codex{lastActivity[incoming.agent]=now};publish(now:now)
+        samples[incoming.agent]=incoming;publish(now:now)
     }
     private func publish(now:Date=Date()) {
         samples=samples.filter{!$0.value.live(at:now).isEmpty}
         // Keep the seven most recent sources; a callback cannot grow unbounded state.
         if samples.count>7 {samples=Dictionary(uniqueKeysWithValues:samples.values.sorted{$0.captured>$1.captured}.prefix(7).map{($0.agent,$0)})}
+        liveCounts=samples.mapValues{$0.live(at:now).count}
         onChange?(samples.values.sorted{$0.agent.rawValue<$1.agent.rawValue})
     }
     func tick(now:Date=Date()) {
         guard !stopped else{return}
-        let live=samples.mapValues { sample -> AgentQuotaSample in var value=sample;value.items=sample.live(at:now);return value }
-        if live != samples {samples=live;publish(now:now)}
+        let liveAntigravity=antigravitySnapshots.filter { now.timeIntervalSince($0.value.updated)<AgentQuotaSample.lifetime }
+        if liveAntigravity.count != antigravitySnapshots.count { publishAntigravity(liveAntigravity) }
+        pollAntigravity(now:now)
+        if samples.mapValues({$0.live(at:now).count}) != liveCounts {publish(now:now)}
         if let sample=pendingClaude,now>=(next[.claude] ?? .distantPast) {
             pendingClaude=nil;accept(sample,now:now)
         }
-        // Bounded metadata reads run off the UI queue and at most twice a minute.
-        if installed.contains(.codex),!scanning,now>=nextScan {
-            scanning=true;nextScan=now.addingTimeInterval(30)
-            let cancellation=workCancellation
-            DispatchQueue.global(qos:.utility).async { [weak self] in
-                guard !cancellation.isCancelled else { return }
-                let date=Self.codexActivity(now:now,cancellation:cancellation)
-                DispatchQueue.main.async {
-                    guard let self=self,!self.stopped,self.workCancellation===cancellation else{return};self.scanning=false
-                    if self.installed.contains(.codex),let date=date,now.timeIntervalSince(date)<600,date>self.codexEndedAt.addingTimeInterval(3) {
-                        self.lastActivity[.codex]=max(self.lastActivity[.codex] ?? .distantPast,date)
-                    }
-                    self.tick()
-                }
-            }
-        }
         guard installed.contains(.codex),let executable=codexExecutable,
-              AgentQuotaTiming.due(now:now,lastActivity:lastActivity[.codex],next:codexSchedule.next,busy:codexSchedule.inFlight),
+              AgentQuotaTiming.due(now:now,next:codexSchedule.next,busy:codexSchedule.inFlight),
               codexSchedule.begin(now:now) else{return}
-        let cancellation=workCancellation
+        let cancellation=workCancellation,probe=self.probe
         DispatchQueue.global(qos:.utility).async { [weak self] in
-            let result=Result{try CodexQuotaProbe.read(executable:executable,cancellation:cancellation)}
+            let result=Result{try probe(executable,cancellation)}
             DispatchQueue.main.async {
                 guard let self=self,self.workCancellation===cancellation else{return}
                 guard !self.stopped else{return}
@@ -230,21 +271,21 @@ final class AgentQuotaCenter {
             }
         }
     }
-    static func codexActivity(now:Date=Date(),cancellation:QuotaProbeCancellation?=nil)->Date? {
-        let home=AgentInstaller.home("CODEX_HOME",".codex").appendingPathComponent("sessions")
-        let format=DateFormatter();format.timeZone=TimeZone(secondsFromGMT:0);format.dateFormat="yyyy/MM/dd"
-        var latest:Date?
-        for offset in [0.0,-86400.0] {
-            if cancellation?.isCancelled==true { return nil }
-            let directory=home.appendingPathComponent(format.string(from:now.addingTimeInterval(offset)))
-            let files=(try? FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:[.contentModificationDateKey,.isRegularFileKey],options:.skipsHiddenFiles)) ?? []
-            for file in files.filter({$0.pathExtension=="jsonl"}).sorted(by:{$0.lastPathComponent>$1.lastPathComponent}).prefix(64) {
-                if cancellation?.isCancelled==true { return nil }
-                guard let v=try? file.resourceValues(forKeys:[.contentModificationDateKey,.isRegularFileKey]),v.isRegularFile==true,let date=v.contentModificationDate,date<=now.addingTimeInterval(5) else{continue}
-                latest=max(latest ?? .distantPast,date)
-            }
+    private func pollAntigravity(now:Date) {
+        guard let row=antigravityIntegration,antigravitySchedule.begin(now:now) else{return}
+        let probe=probeAntigravity
+        antigravityTask=Task { @MainActor [weak self] in
+            let snapshots=await probe(row)
+            guard let self,!self.stopped,!Task.isCancelled else{return}
+            self.antigravityTask=nil
+            self.antigravitySchedule.finish(success:!snapshots.isEmpty,now:Date())
+            if snapshots.isEmpty { self.log.notice("Antigravity quota unavailable; background retry deferred") }
+            self.publishAntigravity(snapshots)
         }
-        return latest
     }
-    deinit {timer?.cancel();workCancellation.cancel()}
+    private func publishAntigravity(_ snapshots:[AntigravityQuota.Source: AntigravityQuota.Snapshot]) {
+        antigravitySnapshots=snapshots
+        onAntigravityChange?(snapshots)
+    }
+    deinit {timer?.cancel();workCancellation.cancel();antigravityTask?.cancel()}
 }

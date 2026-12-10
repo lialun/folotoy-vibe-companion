@@ -184,8 +184,12 @@ run_static_checks() {
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe -Itests/vibe/vendor/cjson \
         tests/vibe/test_quota.c main/vibe/quota.c main/vibe/model.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_vibe_quota"
     "${test_dir}/test_vibe_quota"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+        -Itests/vibe/power_stubs -Imain/vibe -Itests/vibe/vendor/cjson \
+        tests/vibe/test_quota_memory.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_vibe_quota_memory"
+    "${test_dir}/test_vibe_quota_memory"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe -Itests/vibe/vendor/cjson \
-        tests/vibe/test_connection.c main/vibe/voice_tx.c main/vibe/trusted_computers.c main/vibe/agent_alert.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_vibe_connection"
+        tests/vibe/test_connection.c main/vibe/voice_tx.c main/vibe/trusted_computers.c main/vibe/agent_alert.c main/vibe/quota.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_vibe_connection"
     "${test_dir}/test_vibe_connection"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe -Itests/vibe/vendor/cjson \
         tests/vibe/test_computer_management.c main/vibe/trusted_computers.c main/vibe/agent_alert.c "${test_dir}/vibe_json.o" -o "${test_dir}/test_vibe_computer_management"
@@ -230,6 +234,7 @@ run_static_checks() {
         tests/vibe/test_agent_alert.c main/vibe/agent_alert.c -o "${test_dir}/test_vibe_agents"
     "${test_dir}/test_vibe_agents"
     node tests/agents/test_plugins.mjs
+    node tests/agents/test_dsh_quota.mjs
     rm -rf "${test_dir}"
     echo "Host tests: PASS"
 }

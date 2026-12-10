@@ -4,8 +4,10 @@ import Darwin
 struct AgentIntegration:Identifiable {
     let agent:AgentID,executable:URL?,application:URL?,installed:Bool
     var quotaReady=true
+    var issue=""
     var id:String { agent.rawValue }
     var detected:Bool { executable != nil || application != nil }
+    var status:String { !issue.isEmpty ? "异常" : installed ? "已安装" : "未安装" }
 }
 struct AgentInstallError:LocalizedError {
     let text:String
@@ -13,6 +15,7 @@ struct AgentInstallError:LocalizedError {
 }
 enum AgentInstaller {
     static let marker="--vibe-agent-hook"
+    private static let antigravityHook="vibe-companion-antigravity"
     static var helper:URL { PairingStore.directory.appendingPathComponent("agent-bridge") }
     static func home(_ key:String,_ fallback:String)->URL {
         if let configured=ProcessInfo.processInfo.environment[key],!configured.isEmpty { return URL(fileURLWithPath:configured,isDirectory:true) }
@@ -32,6 +35,7 @@ enum AgentInstaller {
             let commented=base.appendingPathComponent("opencode.jsonc")
             return FileManager.default.fileExists(atPath:commented.path) ? commented : base.appendingPathComponent("opencode.json")
         case .dsh:return PairingStore.directory.appendingPathComponent("agents/dsh/package.json")
+        case .antigravity:return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/config/hooks.json")
         default:return PairingStore.directory.appendingPathComponent("agents/custom.json")
         }
     }
@@ -43,15 +47,94 @@ enum AgentInstaller {
     }
     static func detect()->[AgentIntegration] {
         AgentID.allCases.map { id in
+            if id == .antigravity {
+                let data = try? Data(contentsOf: config(id))
+                let root = data.flatMap { try? JSONSerialization.jsonObject(with: $0, options: .json5Allowed) as? [String: Any] }
+                let hook = root.flatMap { try? ownedAntigravityHook($0) }
+                return AgentIntegration(agent: id, executable: AntigravityQuota.cli, application: AntigravityQuota.ideApp,
+                                        installed: hook?["enabled"] as? Bool != false && hook != nil)
+            }
             let apps:[String]
             switch id {case .codex:apps=["Codex"];case .claude:apps=["Claude"];case .opencode:apps=["OpenCode","OpenCode Dev"];case .dsh:apps=["DeepSeek Harness"];case .zcode:apps=["ZCode"];default:apps=[]}
             let roots=[URL(fileURLWithPath:"/Applications"),FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
             let app=roots.flatMap{root in apps.map{root.appendingPathComponent($0+".app")}}.first{FileManager.default.fileExists(atPath:$0.path)}
             let cli=executable([id == .claude ? "claude" : id.rawValue])
-            let content=(try? String(contentsOf:config(id),encoding:.utf8)) ?? ""
-            let installed=id == .opencode ? content.contains("vibe-companion-opencode") : id == .dsh ? false : content.contains(marker+" "+id.rawValue)
-            return AgentIntegration(agent:id,executable:cli,application:app,installed:installed,quotaReady:id != .claude || content.contains(AgentQuotaHook.flag))
+            let status=id == .dsh ? dshInstallation(profiles:home("DSH_HOME",".dsh").appendingPathComponent("profiles")) : installation(id,file:config(id))
+            var row=AgentIntegration(agent:id,executable:cli,application:app,installed:status.installed)
+            row.issue=status.issue
+            row.quotaReady=id != .claude || ((try? String(contentsOf:config(id),encoding:.utf8)) ?? "").contains(AgentQuotaHook.flag)
+            return row
         }
+    }
+    // Installation is read from native configuration, never inferred from a
+    // previous event or from our prepared-but-not-installed plugin directory.
+    static func installation(_ agent:AgentID,file:URL)->(installed:Bool,issue:String) {
+        guard FileManager.default.fileExists(atPath:file.path) else { return (false,"") }
+        do {
+            let root=try dictionary(JSONSerialization.jsonObject(with:Data(contentsOf:file),options:.json5Allowed),"配置")
+            if agent == .antigravity {
+                guard let definition = try ownedAntigravityHook(root) else { return (false, "") }
+                return (true, definition["enabled"] as? Bool == false ? "Antigravity 中的 Hook 已禁用" : "")
+            }
+            if agent == .opencode {
+                guard root["plugins"]==nil || root["plugins"] is [Any] else { return (false,"plugins 配置格式异常") }
+                let installed=(root["plugins"] as? [Any] ?? []).contains { item in
+                    let path=(item as? String) ?? (item as? [String:Any])?["package"] as? String ?? ""
+                    return URL(fileURLWithPath:path).lastPathComponent=="vibe-companion-opencode"
+                }
+                return (installed,"")
+            }
+            let hooks=try dictionary(root["hooks"],"hooks")
+            let events=agent == .zcode ? try dictionary(hooks["events"],"hooks.events") : hooks
+            let installed=events.values.contains { value in
+                (value as? [[String:Any]] ?? []).contains { group in
+                    (group["hooks"] as? [[String:Any]] ?? []).contains {
+                        ($0["command"] as? String ?? "").contains(marker+" "+agent.rawValue+" ")
+                    }
+                }
+            }
+            let disabled=root["disableAllHooks"] as? Bool==true || hooks["enabled"] as? Bool==false ||
+                (agent == .gemini && (root["hooksConfig"] as? [String:Any])?["enabled"] as? Bool==false)
+            return (installed,installed && disabled ? "Agent 中的 Hook 已禁用" : "")
+        } catch let error as AgentInstallError { return (false, error.text) }
+        catch { return (false,"无法读取或解析 Agent 配置") }
+    }
+    static func dshInstallation(profiles:URL)->(installed:Bool,issue:String) {
+        let fm=FileManager.default,name="vibe-companion-dsh"
+        guard fm.fileExists(atPath:profiles.path) else { return (false,"") }
+        do {
+            let folders=try fm.contentsOfDirectory(at:profiles,includingPropertiesForKeys:[.isDirectoryKey],options:.skipsHiddenFiles)
+            var installed=false,issue=""
+            for folder in folders where folder.lastPathComponent != "node_modules" {
+                guard try folder.resourceValues(forKeys:[.isDirectoryKey]).isDirectory==true else { continue }
+                let file=folder.appendingPathComponent("package.json")
+                guard fm.fileExists(atPath:file.path) else { continue }
+                do {
+                    let root=try dictionary(JSONSerialization.jsonObject(with:Data(contentsOf:file)),"profile")
+                    let profile=(root["dsh"] as? [String:Any])?["profile"] as? [String:Any]
+                    let declared=(root["dependencies"] as? [String:Any])?[name] != nil
+                    let bundled=(profile?["bundles"] as? [String] ?? []).contains(name)
+                    guard declared || bundled else { continue }
+                    guard bundled else { issue="DSH 插件尚未加入配置，请在 DSH 中重新安装";continue }
+                    let package=folder.appendingPathComponent("node_modules/"+name)
+                    let manifest=try dictionary(JSONSerialization.jsonObject(with:Data(contentsOf:package.appendingPathComponent("package.json"))),"插件")
+                    let entry=(manifest["main"] as? String) ?? "index.js"
+                    let bundle=(manifest["dsh"] as? [String:Any])?["bundle"] as? [String:Any]
+                    guard manifest["name"] as? String==name,let patch=bundle?["patch"] as? String,
+                          fm.fileExists(atPath:package.appendingPathComponent(entry).path),
+                          fm.fileExists(atPath:package.appendingPathComponent(patch).path) else {
+                        issue="DSH 插件文件不完整，请在 DSH 中重新安装";continue
+                    }
+                    installed=true
+                } catch { issue="无法读取 DSH 插件配置或文件，请在 DSH 中检查插件" }
+            }
+            // Desktop and terminal profiles are independent. One valid installed
+            // profile is enough; never turn an unrelated profile into an error.
+            return (installed,installed ? "" : issue)
+        } catch { return (false,"无法读取 DSH 配置目录") }
+    }
+    static func dshInstalled(profiles:URL=home("DSH_HOME",".dsh").appendingPathComponent("profiles"))->Bool {
+        dshInstallation(profiles:profiles).installed
     }
     static func privateWrite(_ data:Data,to file:URL,backup:Bool=true)throws {
         let file=file.resolvingSymlinksInPath()
@@ -84,11 +167,12 @@ enum AgentInstaller {
         switch id {
         case .gemini:return ["AfterAgent","Notification"]
         case .zcode:return ["PermissionRequest","Stop"]
+        case .antigravity:return ["Stop"]
         case .claude:return ["PermissionRequest","Notification","Stop","PreToolUse"]
         default:return ["PermissionRequest","Stop","PreToolUse"]
         }
     }
-    static func quotaEvents(_ agent:AgentID)->[String] { [.codex,.claude].contains(agent) ? ["UserPromptSubmit","SessionEnd"] : [] }
+    static func quotaEvents(_ agent:AgentID)->[String] { [] }
     static func codexStatus(_ event:String)->String {
         switch event {
         case "Stop":return "Vibe 伴侣 · 完成提醒"
@@ -103,6 +187,17 @@ enum AgentInstaller {
     }
     static func merged(_ original:[String:Any],agent:AgentID,install:Bool)throws->[String:Any] {
         var root=original
+        if agent == .antigravity {
+            _ = try ownedAntigravityHook(root)
+            if install {
+                root[antigravityHook] = ["Stop": [
+                    ["type": "command", "command": command(.antigravity, "Stop"), "timeout": 2]
+                ]]
+            } else {
+                root.removeValue(forKey: antigravityHook)
+            }
+            return root
+        }
         var hooks=try dictionary(root["hooks"],"hooks")
         var entries=agent == .zcode ? try dictionary(hooks["events"],"hooks.events") : hooks
         if agent == .zcode {
@@ -134,6 +229,16 @@ enum AgentInstaller {
         if agent == .codex,install,root["description"]==nil { root["description"]="Vibe 伴侣 · Agent 提醒" }
         if agent == .gemini,install { var configuration=try dictionary(root["hooksConfig"],"hooksConfig");configuration["enabled"]=true;root["hooksConfig"]=configuration }
         return root
+    }
+    private static func ownedAntigravityHook(_ root: [String: Any]) throws -> [String: Any]? {
+        guard let value = root[antigravityHook] else { return nil }
+        guard let definition = value as? [String: Any],
+              Set(definition.keys).isSubset(of: ["Stop", "enabled"]),
+              let handlers = definition["Stop"] as? [[String: Any]], handlers.count == 1,
+              (handlers.first?["command"] as? String)?.hasSuffix(" "+marker+" antigravity Stop") == true else {
+            throw AgentInstallError(text: "Antigravity 中已有同名 Hook，原配置未修改")
+        }
+        return definition
     }
     static func enableCodex(_ text:String)throws->String {
         // Change only [features].hooks; leave inline hooks, notify, trust and all other TOML untouched.
@@ -192,12 +297,15 @@ enum AgentInstaller {
         try privateWrite(encoded,to:file)
         if !install { return "已移除 Vibe 伴侣集成，其他配置已保留" }
         if row.agent == .codex { return "已安装。请在 Codex 的 /hooks 或桌面端「设置 → Hooks」中信任新 Hook，再开始一轮对话。" }
+        if row.agent == .antigravity { return "已安装。IDE 和 CLI 共用此 Hook，请重新打开对应会话。" }
         return "已安装。请重新打开或重新加载对应 Agent 会话，使集成生效。"
     }
     static func stage(_ source:String,name:String)throws->URL {
         guard let resources=Bundle.main.resourceURL else { throw AgentInstallError(text:"插件资源缺失") }
         let folder=resources.appendingPathComponent("AgentAdapters/"+source),target=PairingStore.directory.appendingPathComponent("agents/"+name)
         guard let iterator=FileManager.default.enumerator(at:folder,includingPropertiesForKeys:nil) else { throw AgentInstallError(text:"插件资源缺失，请重新安装应用") }
+        let refreshModule=folder.deletingLastPathComponent().appendingPathComponent("shared/quota-refresh.mjs")
+        try privateWrite(Data(contentsOf:refreshModule),to:target.appendingPathComponent("quota-refresh.mjs"),backup:false)
         for case let file as URL in iterator {
             guard (try file.resourceValues(forKeys:[.isRegularFileKey])).isRegularFile==true else { continue }
             let relative=String(file.path.dropFirst(folder.path.count+1))
@@ -205,7 +313,8 @@ enum AgentInstaller {
             if file.pathExtension != "tgz",let text=String(data:content,encoding:.utf8) {
                 let quoted=String(data:try JSONSerialization.data(withJSONObject:[helper.path]),encoding:.utf8)!
                 let literal=String(quoted.dropFirst().dropLast())
-                content=Data(text.replacingOccurrences(of:"\"__VIBE_HELPER__\"",with:literal).utf8)
+                content=Data(text.replacingOccurrences(of:"\"__VIBE_HELPER__\"",with:literal)
+                    .replacingOccurrences(of:"\"../shared/quota-refresh.mjs\"",with:"\"./quota-refresh.mjs\"").utf8)
             }
             try privateWrite(content,to:target.appendingPathComponent(relative),backup:false)
         }
