@@ -24,10 +24,10 @@ Dual-link delivery improves the device-to-computer connection. Online speech rec
 
 v1.0.4
 
-- Improve Agent alert compatibility while retaining priority for recording and trailing audio.
-- Let independently queryable Agents refresh quotas after configuration without starting a conversation; add Antigravity quotas and DeepSeek balance collection.
-- Display separate Agent pages, paginate multiple metrics, preserve original currencies and hide expired observations.
-- Reduce temporary quota and diagnostic memory by removing duplicate cache data, the JSON response tree and an outbound payload copy. Improve statistics reads and Bluetooth station-list synchronization.
-- Clean up desktop quota subprocesses on timeout, cancellation and abnormal output. Existing custom Agents can apply the new integration prompt for independent polling.
+- Voice input: retain microphone audio during preparation to improve short-recording startup. Wi-Fi and Bluetooth work independently or complement voice delivery.
+- Agent alerts: collect alerts from paired computers with their source identified. Accept mixed-case event IDs consistently while prioritizing recording and trailing audio.
+- Agent quotas: independently queryable sources refresh without a conversation prerequisite. Add Antigravity quotas and DeepSeek balances, automatic pagination and separate currencies.
+- Computer switching: use a configurable shortcut, menu bar or Switch to this Mac on the destination computer. Previously approved Macs hand over when idle without another device confirmation. Manage computer names, alert permissions and pairings.
+- Stability: reduce duplicate quota requests, committed cache data and diagnostic buffers; improve Bluetooth station-list synchronization and query cleanup on timeout, cancellation or abnormal output. Custom Agents can apply the new integration prompt.
 
 Install the latest device firmware and upgrade every Mac app together. Restart or reload existing plugin services after updating.
