@@ -80,7 +80,7 @@ Release 的独立安装说明附件包含完整连接指南，离开源码目录
 
 没有设备运行时代码变化时，可以仅发布桌面端 GitHub Release，并醒目标明兼容的既有固件版本。不附加重新构建的固件，也不更新社区固件页面。更新产品版本、双语更新日志和发布说明，为该正式版本构建并验证通用桌面包。
 
-上面的推送标签工作流总会同时发布固件。仅桌面端发布时，将审查后的源码提交推送到 `main`，再用 `gh release create <version-tag> --target <full-commit-sha> --notes-file <notes-file>` 附加已验证的桌面资源，让 GitHub 在手动发布时创建标签；不要推送发布标签触发组合构建流程。附加 DMG、ZIP、许可、独立安装说明及可移植 SHA-256 校验和，记录实际验证限制，并确认公开附件不含固件。
+上面的标签工作流总会同时发布固件；通过手动 GitHub Release 创建标签也可能触发它。仅桌面端发布时，将审查后的源码提交推送到 `main`，使用 `gh workflow disable build-firmware.yml` 临时禁用组合流程，再用 `gh release create <version-tag> --target <full-commit-sha> --notes-file <notes-file>` 附加已验证的桌面资源。确认公开附件后，用 `gh workflow enable build-firmware.yml` 恢复流程；发布失败时也必须恢复。组合流程启用时不要推送发布标签。附加 DMG、ZIP、许可、独立安装说明及可移植 SHA-256 校验和，记录实际验证限制，并确认公开附件不含固件。
 
 ## 本地发布审阅
 
