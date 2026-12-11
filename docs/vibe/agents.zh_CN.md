@@ -180,3 +180,30 @@ LVGL 留存分配没有增长，浮窗外像素完全一致，关闭后原页面
 
 已有配对凭据自动迁移。扩展记录使用 `VTC2`，旧固件无法读取这个格式，
 降级旧固件后需要重新配对。使用此功能时，请安装配套的桌面端与设备固件。
+
+## 主任务完成与重复提醒
+
+桌面端 1.0.6在发送前核验 Antigravity Stop 候选事件，包括出错情况在内，均要求 `fullyIdle=true`。存在父／根会话标识时直接排除子会话；对不提供标识的版本，在独立后台队列中读取宿主自己的会话记录，通过已完成的 `USER_EXPLICIT`／`USER_INPUT` 步骤确认用户轮次，并排除首条系统消息带父级 sender 的子会话。轮次键使用步骤编号和时间，不使用提示词正文；相同提示词的新用户轮次仍独立提醒。最多保留 128 条、24 小时的轮次去重记录，覆盖通用三秒窗口之外的重复回调；伴侣进程退出后清空。
+
+只接受三个标准 Antigravity brain 目录下、匹配会话 ID、属于当前用户的普通文件，拒绝末级符号链接。最多流式扫描 16 MiB，每条 JSONL 上限 256 KiB，每次扫描限时 200 毫秒。最多等待 32 个候选事件，为宿主延迟写盘在约四秒内有限重试。缺失、未写完整、超限或无法判定身份时不猜测完成。会话路径只在经过认证的本机回环 IPC 中传递，不把路径或正文写入日志或设备提醒。不增加 Hook、守护进程、固件缓存或任务。更新并重启桌面端即可刷新既有 helper。
+
+父任务只上报 `fullyIdle=false` 时，不根据子任务 Stop 猜测父任务完成，仍等待可核验的父任务最终 Stop；某些上游版本可能不再发送该回调。其他 Stop Hook 也可能在伴侣返回之后要求继续执行，伴侣无法观察其决定。这些情况仍可能出现主任务漏提醒或提前提醒，需要宿主提供完整生命周期信息才能彻底处理。
+
+### 逐个 Agent 的子任务完成检查
+
+| Agent | 核查的完成路径 | 结果 |
+| --- | --- | --- |
+| Antigravity | 子任务可能发送普通 Stop 且不带父会话标识 | 增加上述主轮次核验与有界轮次去重 |
+| Codex | 0.175.0 将子任务结束发送为 SubagentStop | 保留现有 Stop 订阅，不增加旧版兼容 |
+| Claude Code | 主任务 Stop 与子任务 SubagentStop 分开 | 忽略子任务结束事件，不改完成路径 |
+| OpenCode | 查询会话并检查 parentID、parentSessionID、parent.id | 保留既有主会话过滤；查询失败不提醒 |
+| DeepSeek Harness | 通过 Agent 服务 roots 识别主 Agent | 修正未知、缺失或异常 roots 时默认放行的问题 |
+| ZCode | 子任务 Stop Hook 转换为 SubagentStop | 未订阅，不改完成路径 |
+| Gemini CLI | 主轮次 AfterAgent；本地子任务执行器没有 AfterAgent 分发 | 未发现相同的子任务完成路径 |
+| Qwen Code | Stop 与 SubagentStop 分开 | 未订阅子任务结束事件，不改完成路径 |
+| Cursor | stop 与 subagentStop 分开，并拒绝 subagent_type | 保留既有过滤 |
+| Kimi Code | Stop 与 SubagentStop 分开 | 原生插件未订阅子任务结束事件 |
+
+此检查基于源码契约和隔离样本，不代表全部 Agent 的真实账号验收，也不保证消除所有重试／续跑造成的提醒。审批、提问事件保持原策略，不当作完成处理。DSH 用户需要通过集成设置更新已安装插件，并重启／重新加载服务，新的主 Agent 过滤才会生效。自定义适配器仍负责上报子任务身份与稳定的事件标识。
+
+参考：[Antigravity Hooks](https://antigravity.google/docs/hooks/)、[实际子任务载荷](https://github.com/rimio-ai/rimz/blob/main/docs/externals/agent-adapter/antigravity-reference.md)、[Entire 的父任务等待修复](https://entire.com/gh/entireio/cli/commit/b96ae0f4f31a5fbc51bd126410ed824eec6110ce)、[Codex 0.175.0 生命周期](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/core/src/hook_runtime.rs)、[Claude Hooks](https://code.claude.com/docs/en/hooks)、[ZCode 子任务生命周期](https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/design/v2/tool/07-subagent.md)、[Gemini 子任务执行器](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/agents/local-executor.ts)、[Qwen Hooks](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md)、[Cursor Hooks](https://cursor.com/docs/hooks)、[Kimi Hooks](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/customization/hooks.md)。

@@ -4,7 +4,7 @@
 
 **Before use, install the latest device firmware and upgrade Vibe Companion on every Mac to the latest desktop app together. Connect after both updates are complete.**
 
-For the desktop-only 1.0.5 release, the latest compatible device firmware remains 1.0.4. Upgrade the Mac app to 1.0.5; a device already on 1.0.4 needs no flash.
+For the desktop-only 1.0.6 release, the latest compatible device firmware remains 1.0.4. Upgrade the Mac app to 1.0.6; a device already on 1.0.4 needs no flash.
 
 Requires **macOS 13+**, on Apple Silicon or Intel. Download the DMG or ZIP from
 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest).

@@ -13,7 +13,8 @@ final class AgentReceiver {
         return PairingStore.directory.appendingPathComponent("agent-endpoint.json")
     }
     private let endpointFile:URL
-    init(endpoint:URL=AgentReceiver.endpoint) { endpointFile=endpoint }
+    private let antigravityRoots:[URL]
+    init(endpoint:URL=AgentReceiver.endpoint,antigravityRoots:[URL]=AntigravityTranscript.roots) { endpointFile=endpoint;self.antigravityRoots=antigravityRoots }
     func start(quota:((AgentQuotaSample)->Void)?=nil,activity:((AgentQuotaActivity)->Void)?=nil,_ callback:@escaping(AgentEvent)->Void)throws {
         let fd=Darwin.socket(AF_INET,SOCK_DGRAM,0)
         guard fd>=0 else { throw failure() }
@@ -28,6 +29,7 @@ final class AgentReceiver {
             try AgentInstaller.privateWrite(try JSONSerialization.data(withJSONObject:["port":Int(UInt16(bigEndian:address.sin_port)),"token":nonce]),to:endpointFile,backup:false)
         } catch { Darwin.close(fd);throw error }
         let token=nonce
+        let antigravity=AntigravityAlerts(queue:DispatchQueue(label:"vibe.agent.antigravity",qos:.utility),roots:antigravityRoots)
         let read=DispatchSource.makeReadSource(fileDescriptor:fd,queue:work)
         read.setEventHandler {
             var bytes=[UInt8](repeating:0,count:Self.quotaMessageLimit+1)
@@ -35,6 +37,9 @@ final class AgentReceiver {
                 let count=Darwin.recv(fd,&bytes,bytes.count,0);if count<=0 { break }
                 guard count<=Self.quotaMessageLimit,let body=try? JSONSerialization.jsonObject(with:Data(bytes.prefix(count))) as? [String:Any],
                       body["token"] as? String==token, count<=4096 || body["quota"] != nil else { continue }
+                if let object=body["antigravity"],let data=try? JSONSerialization.data(withJSONObject:object),let observation=try? JSONDecoder().decode(AntigravityStopObservation.self,from:data) {
+                    antigravity.enqueue(observation,deliver:callback)
+                }
                 if let object=body["event"],let data=try? JSONSerialization.data(withJSONObject:object),let event=try? JSONDecoder().decode(AgentEvent.self,from:data) { DispatchQueue.main.async { callback(event) } }
                 if let object=body["quota"],let data=try? JSONSerialization.data(withJSONObject:object),let sample=try? JSONDecoder().decode(AgentQuotaSample.self,from:data) { DispatchQueue.main.async { quota?(sample) } }
                 if let object=body["activity"],let data=try? JSONSerialization.data(withJSONObject:object),let signal=try? JSONDecoder().decode(AgentQuotaActivity.self,from:data) { DispatchQueue.main.async { activity?(signal) } }
@@ -79,6 +84,11 @@ final class AgentReceiver {
         if [.codex,.claude].contains(agent),["UserPromptSubmit","Stop","SessionEnd"].contains(name),let session=payload["session_id"] as? String {
             let signal=AgentQuotaActivity(agent:agent,session:AgentEvent.digest(session),active:name=="UserPromptSubmit")
             if let object=try? JSONSerialization.jsonObject(with:JSONEncoder().encode(signal)) {_=forwardMessage(["activity":object])}
+        }
+        if agent == .antigravity {
+            if let observation=AntigravityStopObservation.parse(payload,event:name),
+               let object=try? JSONSerialization.jsonObject(with:JSONEncoder().encode(observation)) {_=forwardMessage(["antigravity":object])}
+            return
         }
         if let event=AgentEvent.parse(agent:agent,event:name,payload:payload) {_=forward(event)}
     }

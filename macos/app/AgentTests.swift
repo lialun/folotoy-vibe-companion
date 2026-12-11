@@ -6,6 +6,7 @@ enum AgentTests {
         func check(_ pass:@autoclosure()->Bool,_ name:String) { if !pass() { fatalError("Agent test: "+name) } }
         SubprocessCleanupTests.run { check($0,$1) }
         AgentNativeTests.run { check($0,$1) }
+        AntigravityAlertTests.run { check($0,$1) }
         let ideQuota = Data("""
         {"response":{"groups":[{"displayName":"Gemini","buckets":[
           {"window":"5h","remainingFraction":0,"resetTime":"2030-01-02T03:04:05Z"},
@@ -69,6 +70,13 @@ enum AgentTests {
             check(event!.id==event!.id.lowercased() && UUID(uuidString:event!.id) != nil,"new event UUIDs are canonical "+agent.rawValue)
             let data=try! JSONEncoder().encode(event!)
             check(!String(data:data,encoding:.utf8)!.contains("/tmp"),"no full directory in normalized event")
+        }
+        // Native lifecycle separation: never turn a child's terminal event into
+        // a root completion, including when it carries a valid main session ID.
+        for agent in AgentID.allCases {
+            for name in ["SubagentStop","SubagentStart","subagentStop","TaskCompleted","TeammateIdle"] {
+                check(AgentEvent.parse(agent:agent,event:name,payload:payload.merging(["agent_id":"child","subagent_type":"worker","status":"completed"]){_,b in b})==nil,"child lifecycle ignored "+agent.rawValue+" "+name)
+            }
         }
         check(AgentEvent.parse(agent:.gemini,event:"AfterTool",payload:payload)==nil,"tool success is not turn completion")
         check(AgentEvent.parse(agent:.claude,event:"PreToolUse",payload:payload)==nil,"ordinary tool not a question")
@@ -297,7 +305,7 @@ enum AgentTests {
         check(agy.terminationStatus == 0 && agyReply == ["decision": "stop"], "Antigravity helper permits normal stopping")
         let agyDeadline = Date().addingTimeInterval(2)
         while agyKind == nil && Date() < agyDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-        check(agyKind == .failed, "Antigravity failure reaches the Mac receiver through the hook subprocess")
+        check(agyKind == nil, "Antigravity helper suppresses errors without verifiable root transcript metadata")
         withExtendedLifetime(agyReceiver) {}
         print("Agent host tests: PASS (ten mappings, config merge/uninstall, real helpers, dynamic IPC port)")
     }

@@ -9,8 +9,8 @@ export function register(ctx, forward) {
     // Cordis optional service access must use get(), not ctx.agents?.roots().
     try {
       const roots = ctx.get?.("agents")?.roots?.()
-      return Array.isArray(roots) ? roots.includes(agent) : true
-    } catch { return true }
+      return Array.isArray(roots) && roots.includes(agent)
+    } catch { return false }
   }
   function notify(kind, payload) {
     try {

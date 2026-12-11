@@ -239,3 +239,30 @@ attachments remain limited by the existing two-link capacity.
 Existing pairing credentials migrate automatically. The extended registry uses
 `VTC2`; earlier firmware does not understand this format. A firmware downgrade
 requires pairing again. Keep matching desktop and device builds for this feature.
+
+## Root-task completion and duplicate alerts
+
+Desktop 1.0.6 validates Antigravity Stop candidates before delivery. `fullyIdle` must be true, including errors. Explicit parent/root conversation metadata rejects child sessions. For versions omitting that metadata, a dedicated utility queue reads the host's own transcript to identify a completed `USER_EXPLICIT` / `USER_INPUT` step and reject an initial system message with a parent sender. The turn key uses the step index and timestamp, never prompt text. Identical prompts on different user steps remain independent. A bounded 128-entry, 24-hour cache suppresses repeated notifications of that turn beyond the generic three-second window; it is cleared when the companion process exits.
+
+Only transcript paths under the three standard Antigravity brain directories are accepted, with matching conversation ID, current-user ownership, regular files and no final symlink. Reads stream at most 16 MiB, bound each JSONL record to 256 KiB and each pass to 200 ms. Up to 32 candidates can wait; retries finish within approximately four seconds to accommodate late host writes. Missing, partial, oversized or unclassifiable transcripts suppress the candidate rather than guessing a completion. Transcript paths stay in authenticated local loopback IPC; neither paths nor contents enter device alerts or logs. No extra Hook, daemon, firmware buffer or task is added. Update/restart the desktop so its existing helper is refreshed.
+
+A parent reporting only `fullyIdle=false` is not synthesized as complete from a child's Stop. The desktop waits for a verifiable final parent Stop; some upstream versions can omit it. Other Stop hooks may also continue execution after our hook returns; this integration cannot inspect their decisions. These cases can still produce missing or early root notifications and require native lifecycle information to resolve fully.
+
+### Per-Agent child-completion audit
+
+| Agent | Checked completion path | Result |
+| --- | --- | --- |
+| Antigravity | Children can emit ordinary Stop without parent metadata | Add root-turn verification and bounded per-turn deduplication above |
+| Codex | 0.175.0 routes child termination to SubagentStop | Existing Stop subscription retained; no legacy compatibility added |
+| Claude Code | Main Stop and child SubagentStop are separate | Child terminal events are ignored; no completion-path change |
+| OpenCode | Authoritative session lookup checks parentID, parentSessionID and parent.id | Existing root filter retained; failed lookups suppress alerts |
+| DeepSeek Harness | Agent service roots identify main Agents | Fix unknown/missing/throwing roots to suppress alerts instead of accepting children |
+| ZCode | Child Stop hooks are remapped to SubagentStop | Not subscribed; no completion-path change |
+| Gemini CLI | Main-turn AfterAgent; local subagent executor has no AfterAgent dispatch | No equivalent child-completion path found |
+| Qwen Code | Stop and SubagentStop are separate | Not subscribed to child terminal events; no completion-path change |
+| Cursor | stop and subagentStop are separate; subagent_type rejected | Existing filtering retained |
+| Kimi Code | Stop and SubagentStop are separate | Existing native plugin omits child terminal events |
+
+This is a source-contract and isolated-fixture audit, not live-account acceptance of every Agent or a guarantee against every retry/continuation notification. Approval/question events retain their existing policy and are not treated as completion. DSH users must update the installed plugin from the integration settings and restart/reload the service for its changed root filter to take effect. Custom adapters remain responsible for reporting child identity and stable occurrence IDs.
+
+References: [Antigravity Hooks](https://antigravity.google/docs/hooks/), [captured child payloads](https://github.com/rimio-ai/rimz/blob/main/docs/externals/agent-adapter/antigravity-reference.md), [Entire's parent-wait fix](https://entire.com/gh/entireio/cli/commit/b96ae0f4f31a5fbc51bd126410ed824eec6110ce), [Codex 0.175.0 lifecycle](https://github.com/openai/codex/blob/rust-v0.175.0/codex-rs/core/src/hook_runtime.rs), [Claude hooks](https://code.claude.com/docs/en/hooks), [ZCode child lifecycle](https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/design/v2/tool/07-subagent.md), [Gemini subagent executor](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/agents/local-executor.ts), [Qwen hooks](https://github.com/QwenLM/qwen-code/blob/main/docs/users/features/hooks.md), [Cursor hooks](https://cursor.com/docs/hooks), [Kimi hooks](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/customization/hooks.md).

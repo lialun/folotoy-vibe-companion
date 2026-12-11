@@ -12,6 +12,14 @@
 
 ## Unreleased
 
+## v1.0.6 - 2026-12-11
+
+- Desktop-only release: verify Antigravity root user turns before sending completion or failure alerts, suppress child Stops and deduplicate repeated notifications of the same turn beyond three seconds.
+- Accommodate delayed Antigravity transcript writes with bounded background retries; preserve separate alerts for new user turns even when their prompt text is identical.
+- Stop DeepSeek Harness alerts when the Agent service cannot establish root identity, preserving approval continuations and normal Agent execution.
+- Audit the other Agent completion paths; retain native Codex 0.175.0 Stop/SubagentStop separation without adding legacy compatibility.
+- Keep device firmware 1.0.4; no new firmware is distributed. Live multi-Agent acceptance and Intel runtime remain unverified.
+
 ## v1.0.5 - 2026-12-11
 
 - Desktop-only release: add Cursor completion/failure alerts and account quota reads from its existing desktop login.

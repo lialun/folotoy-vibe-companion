@@ -1,32 +1,33 @@
 **English** · [简体中文](release-notes.zh_CN.md)
 
-# Vibe Companion v1.0.5
+# Vibe Companion v1.0.6
 
 **Voice input, Agent alerts and quota management, with quick switching between Macs.**
 
-This desktop-only release adds Cursor and Kimi Code integrations.
+This desktop-only release fixes Antigravity child-task alerts and repeated notifications of the same turn.
 
 ## What's new
 
-- **Cursor alerts:** notify the device on completion or failure; cancellation, ordinary edits and subagents do not trigger alerts.
-- **Kimi Code alerts:** native plugin support for completion, approval and failure events.
-- **Quota management:** reuse existing Cursor desktop login, Kimi Code CLI credentials or an official API key. Refresh without a conversation prerequisite, preserving separate windows, reset times and account isolation.
-- Retain existing Agents, voice input and switching between up to four computers. Wi-Fi and Bluetooth continue to operate independently or complement delivery.
+- **Antigravity:** verify the root conversation's user turn before completion or failure alerts. Suppress child Stops and delayed duplicates of the same turn, while retaining independent alerts for new turns with identical prompts.
+- **DeepSeek Harness:** no longer accept events when its Agent service cannot identify root Agents, preventing unknown child events from becoming root alerts.
+- **Other Agents:** audit completion events and parent-session filters. Keep native Stop/SubagentStop separation in current Codex without adding legacy compatibility.
+- Retain voice input, existing Agent alerts and quotas, and switching between up to four computers. Wi-Fi and Bluetooth continue to operate independently or complement delivery.
 
 ## Upgrade and use
 
-**Upgrade the Mac app to 1.0.5 and keep device firmware 1.0.4. No new firmware is published and no flash is required. Devices older than 1.0.4 must first install firmware from the previous 1.0.4 release.**
+**Upgrade the Mac app to 1.0.6 and keep device firmware 1.0.4. No flash is needed and no new firmware is published. Devices older than 1.0.4 should first install firmware from the previous 1.0.4 release.**
 
-Download the universal DMG or ZIP and replace the desktop app. Packages use free ad-hoc signing and are not Apple notarized; macOS may request confirmation on first launch. Renew Accessibility or local-network permission if requested after upgrading.
+Quit the old app, replace it with the universal app from the DMG or ZIP, then restart. The existing Antigravity helper refreshes at desktop startup; no extra Hook is needed. For DSH, prepare the updated plugin in companion settings, update it inside DSH and reload the service. A desktop update alone does not replace DSH's installed plugin copy.
 
-Install the Cursor integration in Agent alert settings. For Kimi Code, prepare the plugin, copy its install command, execute it inside Kimi Code, then run `/reload` or start a new session. Preparing files alone does not install the plugin. For encrypted Cursor credentials, use manual quota refresh to authorize Keychain access when needed; background reads do not prompt. See the [setup guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.0.5/docs/vibe/native-agents.md).
+Packages use free ad-hoc signing and are not Apple notarized. Renew launch confirmation or Accessibility/local-network permissions if macOS requests them. See the [installation guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.0.6/docs/vibe/install.md) and [Agent setup and audit](https://github.com/lialun/folotoy-vibe-companion/blob/v1.0.6/docs/vibe/agents.md).
 
 ## Validation and limitations
 
-- Universal arm64/x86_64 build, complete repository gate, isolated authentication and local HTTP fault tests, real Hook subprocess execution, production firmware C protocol tests and mounted-package tests passed.
-- Cursor/Kimi Code are not installed on the test Mac. Real native clients, live account APIs and Cursor Keychain authorization UI remain unverified. Physical Intel runtime and device end-to-end acceptance were not run this round.
-- Uses native client conventions and official service endpoints, without third-party proxy quota queries. Upstream changes may require adaptation. Query failures never fabricate zero or full allowances.
+- Complete repository gate, universal arm64/x86_64 build, real Hook subprocesses, authenticated loopback IPC, child isolation, delayed transcript writes and duplicates beyond three seconds passed, alongside package and existing audio/network regression tests.
+- Antigravity transcript reads run in the background with bounded size, deadlines and retries, adding no device memory use. Unverifiable identity or turn information suppresses the candidate.
+- If Antigravity reports only a parent waiting on children and omits the final parent Stop, an alert can still be missed. Other Stop hooks continuing execution afterwards can still cause early alerts.
+- Live multi-Agent acceptance, individual real-account acceptance of the other Agents and physical Intel runtime remain unverified. Source/fixture audits are not live-client acceptance. Desktop launch and device reconnection were observed after installing the fix candidate.
 
 ## Build from source
 
-Run `bash macos/build.sh` to create universal desktop packages and run native tests; `./tools/validate.sh` runs the complete repository gate. Verify downloads with `SHA256SUMS.txt`. This release uses manual GitHub Release publication of desktop packages and does not run firmware publication.
+Run `bash macos/build.sh` to build universal desktop packages and execute native tests, and `./tools/validate.sh` for the complete gate. Verify downloads with `SHA256SUMS.txt`. This Release contains desktop assets only.

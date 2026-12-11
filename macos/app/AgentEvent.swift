@@ -87,6 +87,15 @@ struct AgentEvent:Codable,Identifiable {
         return AgentEvent(agent:agent,kind:kind,session:session,key:key,project:project)
     }
     private static func antigravityStop(_ payload: [String: Any]) -> AgentKind? {
+        let conversation=payload["conversationId"] as? String ?? payload["conversation_id"] as? String
+        if payload["isSubagent"] as? Bool == true {return nil}
+        for key in ["parentConversationId","parent_conversation_id"] {
+            if let parent=payload[key] as? String,!parent.isEmpty {return nil}
+        }
+        for key in ["rootConversationId","root_conversation_id"] {
+            if let root=payload[key] as? String,!root.isEmpty,root != conversation {return nil}
+        }
+        guard (payload["fullyIdle"] as? Bool ?? payload["fully_idle"] as? Bool)==true else{return nil}
         let reason = payload["terminationReason"] as? String ?? payload["termination_reason"] as? String
         switch reason?.uppercased() {
         case "ERROR", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED", "MAX_STEPS_EXCEEDED":

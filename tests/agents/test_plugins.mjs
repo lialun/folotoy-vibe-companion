@@ -16,6 +16,14 @@ events.get('agent/turn-stopping')({agent:root});assert.equal(notices.at(-1).kind
 const broken=new Map()
 register({on:(key,callback)=>broken.set(key,callback),get:()=>{throw Error('service unavailable')}},()=>{throw Error('bridge unavailable')})
 assert.equal(broken.get('approval/request')({agent:root},()=>answer),answer)
+// Missing/broken service is unknown lineage, never evidence of a root.
+for (const get of [undefined,()=>undefined,()=>({}),()=>({roots:()=>undefined}),()=>{throw Error('unavailable')}]) {
+  const handlers=new Map(), unexpected=[]
+  register({on:(key,fn)=>handlers.set(key,fn),get},(...args)=>unexpected.push(args))
+  for (const agent of [root,child]) handlers.get('agent/turn-stopping')({agent})
+  assert.equal(handlers.get('approval/request')({agent:child},()=>answer),answer)
+  assert.equal(unexpected.length,0)
+}
 const sent=[]
 const adapter=createAdapter({getSession:async id=>({id,parentID:id==='child'?'root':undefined,directory:'/tmp/project'}),forward:(kind,payload)=>sent.push({kind,payload})})
 for(const type of ['session.execution.succeeded','permission.asked','form.created','session.execution.failed']) await adapter.event({type,data:{sessionID:'root',requestID:'q'}})
