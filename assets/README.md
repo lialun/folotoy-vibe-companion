@@ -145,3 +145,7 @@ Upstream source: [ESP-IDF](https://github.com/espressif/esp-idf/tree/v5.5.3),
 When changing dependencies, review their current notices and refresh these
 retained copies and package labels together. The Espressif audio component's
 license is distinct from this project's MIT source license.
+
+## Native Agent adapter references
+
+Cursor and Kimi quota/auth modules adapt MIT-licensed code and schemas from [CodexBar](https://github.com/steipete/CodexBar/tree/d4cbf1187d37fa947095c7ae920ceca71081dca0) and [AgentMeter](https://github.com/fdtorres1/AgentMeter/tree/34688430cc1fa430607246357fa7c175f5440f99). Full notices are retained in [codexbar.txt](licenses/codexbar.txt) and [agentmeter.txt](licenses/agentmeter.txt), included in desktop/release notices. No upstream sound packs, browser import frameworks or UI are bundled.

@@ -14,6 +14,8 @@ NOTICES = (
     ("Feather icons", "assets/icons/weather/LICENSE-feather.txt"),
     ("agent-notify adapter reference", "assets/licenses/agent-notify.txt"),
     ("agent-notify-dsh adapter reference", "assets/licenses/agent-notify-dsh.txt"),
+    ("CodexBar quota/auth adapter reference (MIT)", "assets/licenses/codexbar.txt"),
+    ("AgentMeter Cursor usage parser reference (MIT)", "assets/licenses/agentmeter.txt"),
     ("PeonPing adapter reference", "assets/licenses/peon-ping.txt"),
     ("ESP Audio Codec 2.5.0 (Espressif Modified MIT)", "assets/licenses/esp-audio-codec-2.5.0.txt"),
     ("LVGL 9.5.0", "assets/licenses/lvgl-9.5.0.txt"),
@@ -33,6 +35,8 @@ https://github.com/manchunx7-bit/folo-ai-passport-voice
 https://github.com/hellolib/agent-notify
 https://github.com/wanfanggreat/agent-notify-dsh
 https://github.com/PeonPing/peon-ping
+https://github.com/steipete/CodexBar
+https://github.com/fdtorres1/AgentMeter
 
 Firmware dependencies:
 ESP-IDF 5.5.3, including Wi-Fi and PHY libraries (Apache-2.0):

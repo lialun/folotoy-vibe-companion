@@ -5,8 +5,9 @@ import CryptoKit
 
 struct AgentID:RawRepresentable,Hashable,CaseIterable,Codable,Identifiable {
     let rawValue:String
+    static let cursor=AgentID("cursor"),kimi=AgentID("kimi")
     static let antigravity=AgentID("antigravity"),codex=AgentID("codex"),claude=AgentID("claude"),opencode=AgentID("opencode"),dsh=AgentID("dsh"),zcode=AgentID("zcode"),gemini=AgentID("gemini"),qwen=AgentID("qwen")
-    static let allCases:[AgentID]=[antigravity,codex,claude,opencode,dsh,zcode,gemini,qwen]
+    static let allCases:[AgentID]=[antigravity,codex,claude,opencode,dsh,cursor,kimi,zcode,gemini,qwen]
     private init(_ value:String) {rawValue=value}
     init?(rawValue:String) {
         guard Self.allCases.contains(where:{$0.rawValue==rawValue}) || rawValue.range(of:#"^x-[0-9a-f]{14}$"#,options:.regularExpression) != nil else{return nil}
@@ -20,8 +21,8 @@ struct AgentID:RawRepresentable,Hashable,CaseIterable,Codable,Identifiable {
     }
     func encode(to encoder:Encoder)throws {var container=encoder.singleValueContainer();try container.encode(rawValue)}
     var id:String {rawValue}
-    var title:String {switch self {case .antigravity:return "Antigravity";case .codex:return "Codex";case .claude:return "Claude Code";case .opencode:return "OpenCode";case .dsh:return "DeepSeek Harness";case .zcode:return "ZCode";case .gemini:return "Gemini CLI";case .qwen:return "Qwen Code";default:return "Agent"}}
-    var coverage:String {switch self {case .antigravity:return "IDE 和 CLI · 完成 · 出错";case .codex:return "完成 · 审批 · 支持工具 Hook 的提问";case .gemini,.zcode:return "完成 · 审批";default:return "完成 · 审批 · 提问"}}
+    var title:String {switch self {case .cursor:return "Cursor";case .kimi:return "Kimi Code";case .antigravity:return "Antigravity";case .codex:return "Codex";case .claude:return "Claude Code";case .opencode:return "OpenCode";case .dsh:return "DeepSeek Harness";case .zcode:return "ZCode";case .gemini:return "Gemini CLI";case .qwen:return "Qwen Code";default:return "Agent"}}
+    var coverage:String {switch self {case .cursor:return "IDE · 完成 · 出错";case .kimi:return "完成 · 审批 · 出错";case .antigravity:return "IDE 和 CLI · 完成 · 出错";case .codex:return "完成 · 审批 · 支持工具 Hook 的提问";case .gemini,.zcode:return "完成 · 审批";default:return "完成 · 审批 · 提问"}}
 }
 enum AgentKind:String,Codable { case completed,approval,input,failed
     var title:String { switch self {case .completed:return "任务已完成";case .approval:return "等待审批";case .input:return "等待回答";case .failed:return "任务出错"} }
@@ -36,10 +37,24 @@ struct AgentEvent:Codable,Identifiable {
     // Never forward prompts, responses, tool input or transcripts. Keep only identities.
     static func parse(agent:AgentID,event:String="",payload:[String:Any])->AgentEvent? {
         let p=payload
-        if p["parent_session_id"] as? String != nil || p["parentSessionID"] as? String != nil || p["is_subagent"] as? Bool==true { return nil }
+        if ["parent_session_id","parentSessionID","parent_agent_id"].contains(where:{(p[$0] as? String)?.isEmpty==false}) || p["is_subagent"] as? Bool==true { return nil }
         let name=event.isEmpty ? (p["hook_event_name"] as? String ?? p["hookEventName"] as? String ?? "") : event
         let kind:AgentKind
-        if agent == .antigravity {
+        if agent == .cursor {
+            guard name=="stop",p["subagent_type"]==nil,let status=p["status"] as? String else{return nil}
+            if status=="completed" {kind = .completed} else if status=="error" {kind = .failed} else {return nil}
+        } else if agent == .kimi {
+            switch name {
+            case "PermissionRequest":kind = .approval
+            case "StopFailure":kind = .failed
+            case "Stop":
+                guard p["stop_hook_active"] as? Bool != true else{return nil}
+                let reason=(p["finish_reason"] as? String ?? "stop").lowercased()
+                if ["aborted","abort","cancelled","canceled","interrupted"].contains(reason) {return nil}
+                kind = ["error","length","max_tokens","max_steps","budget_exceeded"].contains(reason) ? .failed:.completed
+            default:return nil
+            }
+        } else if agent == .antigravity {
             guard name == "Stop", let result = antigravityStop(p) else { return nil }
             kind = result
         } else {
@@ -60,10 +75,10 @@ struct AgentEvent:Codable,Identifiable {
             default:return nil
             }
         }
-        let conversation = agent == .antigravity ? (p["conversationId"] as? String ?? p["conversation_id"] as? String) : nil
+        let conversation = agent == .cursor ? p["conversation_id"] as? String : agent == .antigravity ? (p["conversationId"] as? String ?? p["conversation_id"] as? String) : nil
         let reportedSession = p["session_id"] as? String ?? p["sessionId"] as? String ?? p["session"] as? String
         let session = String((conversation ?? reportedSession ?? "unknown").prefix(200))
-        let turn=p["turn_id"] as? String ?? p["turnId"] as? String ?? ""
+        let turn=p["turn_id"] as? String ?? p["turnId"] as? String ?? p["generation_id"] as? String ?? ""
         let request=p["request_id"] as? String ?? p["tool_use_id"] as? String ?? ""
         let cwd=p["cwd"] as? String ?? ""
         let project=String(URL(fileURLWithPath:cwd).lastPathComponent.filter{!$0.isNewline}.prefix(48))
@@ -85,7 +100,7 @@ struct AgentEvent:Codable,Identifiable {
     }
     var valid:Bool { UUID(uuidString:id) != nil && session.utf8.count<=800 && key.count==64 && project.count<=48 && created.isFinite && (name.map{AgentQuotaSample.ascii($0,32)} ?? !agent.isCustom) }
     var deviceBody:[String:Any] {
-        let source = agent == .antigravity ? AgentID.custom("antigravity") : agent
+        let source = [.antigravity,.cursor,.kimi].contains(agent) ? AgentID.custom(agent.rawValue) : agent
         return ["agent":source.rawValue,"kind":kind.rawValue,"name":displayTitle]
     }
 }
@@ -93,11 +108,16 @@ struct AgentEvent:Codable,Identifiable {
 struct AgentInstallNotice:Identifiable {
     let id=UUID()
     let agent:AgentID
-    var title:String { agent == .dsh ? "插件已准备，请完成 Agent 内安装" : agent.title+" 集成已安装" }
+    var title:String { [.dsh,.kimi].contains(agent) ? "插件已准备，请完成 Agent 内安装" : agent.title+" 集成已安装" }
     var instructions:String {
         switch agent {
         case .codex:
             return "在 Codex 内审核并信任新 Hook 后，开始一轮新对话。\n\n终端版：输入 /hooks，查看并信任 Vibe 伴侣 Hook。\n桌面版：进入“设置 → Hooks”，查看并信任 Vibe 伴侣 Hook。"
+        case .kimi:
+            return "插件已准备，还需在 Kimi Code 对话中执行：\n\n\(AgentNativeIntegration.kimiInstallCommand)\n\n确认本地插件来源后，执行 /reload 或开启新会话。安装路径直接粘贴，不要额外加引号。更新插件后重新安装同一目录；仅准备文件不代表已经安装。\n\n卸载时在 /plugins 中禁用或移除 Vibe 伴侣；伴侣检测到卸载后停止查询并清除额度。请使用支持原生 Hooks 的新版 Kimi Code。"
+
+        case .cursor:
+            return "已配置 Cursor 的原生 stop Hook。请重新打开会话；完成与出错会提醒，取消和普通编辑不会提醒。\n\n额度复用 Cursor 桌面端已有登录。新版加密凭据可能需要你手动点击“刷新额度”，并在 macOS 钥匙串提示中确认。后台不会弹出授权窗口。"
         case .dsh:
             return "桌面版还需要手动添加插件：\n\n1. 点击“复制插件路径”。\n2. 在 DSH 中进入“插件 → 添加插件”。\n3. 粘贴路径并安装，按 DSH 提示确认或启用插件。\n\n终端版安装结果请查看下方提示。"
         default:
@@ -121,15 +141,21 @@ final class AgentCenter:ObservableObject {
     }
     let quota=AgentQuotaCenter()
     @Published var quotaSamples:[AgentQuotaSample]=[]
+    @Published var nativeQuotaIssues:[AgentID:String]=[:]
+    @Published var nativeQuotaBusy:Set<AgentID>=[]
     var deliverQuota:(([AgentQuotaSample])->Void)?
     private let preview:Bool
     private var receiver:AgentReceiver?
     private var seen:[String:TimeInterval]=[:]
     private var scans=0
+    private var nativeStatusSignature=""
+    private var nativeCheckInFlight=false
     var deliver:((AgentEvent)->Void)?
     init(preview:Bool=false) {
         self.preview=preview
         if preview { integrations=AgentID.allCases.map{AgentIntegration(agent:$0,executable:nil,application:nil,installed:false)};return }
+        quota.onIntegrationCheck={ [weak self] in self?.checkNativeInstallation() }
+        quota.onNativeState={ [weak self] issues,busy in self?.nativeQuotaIssues=issues;self?.nativeQuotaBusy=busy }
         quota.onChange={ [weak self] samples in self?.quotaSamples=samples;self?.publishQuotas() }
         quota.onAntigravityChange={ [weak self] snapshots in
             guard let self else{return}
@@ -150,8 +176,19 @@ final class AgentCenter:ObservableObject {
     func refresh() {
         guard !busy else { return };busy=true;scans+=1;let scan=scans
         DispatchQueue.global(qos:.utility).async { [self] in
-            let rows=AgentInstaller.detect()
-            DispatchQueue.main.async { [weak self] in guard let self=self,self.scans==scan else { return };self.integrations=rows;self.quota.configure(rows);self.busy=false }
+            let rows=AgentInstaller.detect(),signature=AgentNativeIntegration.configurationSignature()
+            DispatchQueue.main.async { [weak self] in guard let self=self,self.scans==scan else { return };self.nativeStatusSignature=signature;self.integrations=rows;self.quota.configure(rows);self.busy=false }
+        }
+    }
+    private func checkNativeInstallation() {
+        guard !busy,!nativeCheckInFlight else{return};nativeCheckInFlight=true
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            let signature=AgentNativeIntegration.configurationSignature()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else{return};self.nativeCheckInFlight=false
+                guard !self.quota.isSuspended,!self.busy,signature != self.nativeStatusSignature else{return}
+                self.refresh()
+            }
         }
     }
     private func publishQuotas() {
@@ -195,6 +232,7 @@ final class AgentCenter:ObservableObject {
             }
         }
     }
+    func refreshNativeQuota(_ agent:AgentID) {quota.refreshNative(agent,interactive:true)}
     func test() {
         guard enabled else { message="请先开启设备提醒";return }
         let e=AgentEvent(agent:.codex,kind:.completed,session:"test",key:UUID().uuidString.replacingOccurrences(of:"-",with:"").padding(toLength:64,withPad:"0",startingAt:0),project:"测试通知")

@@ -5,6 +5,7 @@ enum AgentTests {
     static func run() {
         func check(_ pass:@autoclosure()->Bool,_ name:String) { if !pass() { fatalError("Agent test: "+name) } }
         SubprocessCleanupTests.run { check($0,$1) }
+        AgentNativeTests.run { check($0,$1) }
         let ideQuota = Data("""
         {"response":{"groups":[{"displayName":"Gemini","buckets":[
           {"window":"5h","remainingFraction":0,"resetTime":"2030-01-02T03:04:05Z"},
@@ -62,7 +63,8 @@ enum AgentTests {
               "older IDE model quotas do not claim a specific quota window")
         let payload:[String:Any]=["session_id":"session","cwd":"/tmp/project","turn_id":"turn","tool_name":"Bash"]
         for agent in AgentID.allCases where agent != .antigravity {
-            let event=AgentEvent.parse(agent:agent,event:agent == .gemini ? "AfterAgent" : "Stop",payload:payload)
+            let input=agent == .cursor ? payload.merging(["status":"completed","conversation_id":"session","generation_id":"turn"]){_,b in b}:payload
+            let event=AgentEvent.parse(agent:agent,event:agent == .cursor ? "stop":agent == .gemini ? "AfterAgent" : "Stop",payload:input)
             check(event?.kind == .completed && event?.project=="project","completion mapping "+agent.rawValue)
             check(event!.id==event!.id.lowercased() && UUID(uuidString:event!.id) != nil,"new event UUIDs are canonical "+agent.rawValue)
             let data=try! JSONEncoder().encode(event!)
@@ -297,7 +299,7 @@ enum AgentTests {
         while agyKind == nil && Date() < agyDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         check(agyKind == .failed, "Antigravity failure reaches the Mac receiver through the hook subprocess")
         withExtendedLifetime(agyReceiver) {}
-        print("Agent host tests: PASS (eight mappings, config merge/uninstall, real helpers, dynamic IPC port)")
+        print("Agent host tests: PASS (ten mappings, config merge/uninstall, real helpers, dynamic IPC port)")
     }
     private static func tempDSHProfiles(_ base:URL)->URL {base.appendingPathExtension("dsh-profiles")}
 }

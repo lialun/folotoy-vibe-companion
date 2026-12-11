@@ -60,11 +60,14 @@ Discover and connect devices, configure voice input, integrate Agents and adjust
 | Claude Code | Completion, approval, questions | Five-hour and weekly allowances from status-line callbacks |
 | OpenCode | Completion, approval, questions, failure | Go five-hour, weekly and monthly allowances |
 | Antigravity | IDE/CLI alerts; see event coverage | Independent quota polling with the existing login |
+| Cursor (development) | IDE completion and failure | Desktop login, plan percentages and resets |
+| Kimi Code (development) | Native-plugin completion, approval and failure | Native plan quotas with a fresh CLI login or existing key |
 | DeepSeek Harness | Completion, approval, questions | Original-currency balances from the native account or existing API key |
 | ZCode, Gemini CLI, Qwen Code | Built-in integrations; see event coverage | Real quota data through a query-capable adapter |
 | Your own Agent | Task events through local callbacks | Percentages, multiple windows, model quotas or monetary balances |
 
 Install built-in integrations in the desktop app and reuse your existing Agent login. To connect your own Agent, copy the app's prompt and let your coding Agent add alert and quota callbacks.
+Cursor/Kimi Code require desktop 1.0.5 or later. Keep device firmware 1.0.4; no new flash is needed. [Setup and verification](docs/vibe/native-agents.md).
 Fields depend on the data each Agent provides. Unavailable data is quietly skipped. [Agent integration](docs/vibe/agents.md) · [Quota guide](docs/vibe/quotas.md)
 
 ## More beside you

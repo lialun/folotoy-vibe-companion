@@ -146,7 +146,8 @@ struct QuotaPollSchedule {
     }
 }
 
-// Main-queue owner. No login, Keychain prompt, browser access or paid model calls.
+// Main-queue owner. No extra login, browser access or paid model calls.
+// Cursor Keychain UI is allowed only for an explicit manual refresh.
 final class AgentQuotaCenter {
     private let log=Logger(subsystem:"io.github.vibecompanion.mac",category:"agent-quota")
     private var timer:DispatchSourceTimer?
@@ -156,6 +157,16 @@ final class AgentQuotaCenter {
     private var antigravitySchedule=QuotaPollSchedule()
     private var antigravityIntegration:AgentIntegration?
     private var antigravityTask:Task<Void,Never>?
+    private var nativeRows:[AgentID:AgentIntegration]=[:]
+    private var nativeSchedules:[AgentID:QuotaPollSchedule]=[:]
+    private var nativeTasks:[AgentID:Task<Void,Never>]=[:]
+    private var nativeGenerations:[AgentID:UUID]=[:]
+    private var nativeRetryUntil:[AgentID:Date]=[:]
+    private var nativeIssues:[AgentID:String]=[:]
+    private let probeNative:(AgentID,Bool) async throws->AgentQuotaSample
+    var onIntegrationCheck:(()->Void)?
+    var isSuspended:Bool {stopped}
+    var onNativeState:(([AgentID:String],Set<AgentID>)->Void)?
     private var pendingClaude:AgentQuotaSample?
     private(set) var samples:[AgentID:AgentQuotaSample]=[:]
     private var liveCounts:[AgentID:Int]=[:]
@@ -169,12 +180,23 @@ final class AgentQuotaCenter {
     var onRefreshRequest:((Date)->Void)?
     private(set) var antigravitySnapshots:[AntigravityQuota.Source: AntigravityQuota.Snapshot]=[:]
     init(probe:@escaping (URL,QuotaProbeCancellation)throws->AgentQuotaSample = {try CodexQuotaProbe.read(executable:$0,cancellation:$1)},
-         probeAntigravity:@escaping (AgentIntegration) async -> [AntigravityQuota.Source: AntigravityQuota.Snapshot] = AntigravityQuota.query) {
+         probeAntigravity:@escaping (AgentIntegration) async -> [AntigravityQuota.Source: AntigravityQuota.Snapshot] = AntigravityQuota.query,
+         probeNative:@escaping (AgentID,Bool) async throws->AgentQuotaSample = {try await AgentAccountQuota.read(agent:$0,interactive:$1)}) {
         self.probe=probe
         self.probeAntigravity=probeAntigravity
+        self.probeNative=probeNative
     }
     func configure(_ rows:[AgentIntegration]) {
         installed=Set(rows.filter{$0.installed}.map{$0.agent})
+        let native=Dictionary(uniqueKeysWithValues:rows.filter{AgentAccountQuota.agents.contains($0.agent) && $0.installed && $0.detected}.map{($0.agent,$0)})
+        for agent in AgentAccountQuota.agents {
+            let old=nativeRows[agent],new=native[agent]
+            if old?.application != new?.application || old?.executable != new?.executable || (old==nil) != (new==nil) {
+                nativeTasks[agent]?.cancel();nativeTasks[agent]=nil;nativeGenerations[agent]=UUID()
+                nativeSchedules[agent]=nil;nativeRetryUntil[agent]=nil;nativeIssues[agent]=nil;samples[agent]=nil
+            }
+        }
+        nativeRows=native;publishNativeState()
         let executable=rows.first{$0.agent == .codex && $0.installed}?.executable
         if executable != codexExecutable {
             workCancellation.cancel();workCancellation=QuotaProbeCancellation();codexSchedule=QuotaPollSchedule()
@@ -200,6 +222,7 @@ final class AgentQuotaCenter {
         guard !stopped else{return}
         codexSchedule.requestNow()
         antigravitySchedule.requestNow()
+        for agent in AgentAccountQuota.agents where (nativeSchedules[agent]?.failures ?? 0)==0 {nativeSchedules[agent,default:QuotaPollSchedule()].requestNow()}
         onRefreshRequest?(now)
         publish(now:now)
         tick(now:now)
@@ -213,6 +236,11 @@ final class AgentQuotaCenter {
         stopped=true;timer?.cancel();timer=nil;workCancellation.cancel()
         codexSchedule.cancel()
         antigravityTask?.cancel();antigravityTask=nil;antigravitySchedule.cancel()
+        for agent in AgentAccountQuota.agents {
+            nativeTasks[agent]?.cancel();nativeTasks[agent]=nil;nativeGenerations[agent]=UUID()
+            nativeSchedules[agent,default:QuotaPollSchedule()].cancel()
+        }
+        publishNativeState()
     }
     func resume(now:Date=Date()) {
         if stopped { workCancellation=QuotaProbeCancellation() }
@@ -245,9 +273,11 @@ final class AgentQuotaCenter {
     }
     func tick(now:Date=Date()) {
         guard !stopped else{return}
+        onIntegrationCheck?()
         let liveAntigravity=antigravitySnapshots.filter { now.timeIntervalSince($0.value.updated)<AgentQuotaSample.lifetime }
         if liveAntigravity.count != antigravitySnapshots.count { publishAntigravity(liveAntigravity) }
         pollAntigravity(now:now)
+        for agent in AgentAccountQuota.agents {pollNative(agent,interactive:false,now:now)}
         if samples.mapValues({$0.live(at:now).count}) != liveCounts {publish(now:now)}
         if let sample=pendingClaude,now>=(next[.claude] ?? .distantPast) {
             pendingClaude=nil;accept(sample,now:now)
@@ -271,6 +301,50 @@ final class AgentQuotaCenter {
             }
         }
     }
+    func refreshNative(_ agent:AgentID,interactive:Bool=false,now:Date=Date()) {
+        guard !stopped,nativeRows[agent] != nil else{return}
+        if nativeTasks[agent] != nil {return}
+        if !interactive && (nativeSchedules[agent]?.failures ?? 0)>0 {return}
+        nativeSchedules[agent,default:QuotaPollSchedule()].requestNow()
+        if interactive {nativeRetryUntil[agent]=nil}
+        pollNative(agent,interactive:interactive,now:now)
+    }
+    private func publishNativeState() {
+        onNativeState?(nativeIssues,Set(nativeSchedules.filter{$0.value.inFlight}.map{ $0.key }))
+    }
+    private func pollNative(_ agent:AgentID,interactive:Bool,now:Date) {
+        guard nativeRows[agent] != nil,now>=(nativeRetryUntil[agent] ?? .distantPast),
+              nativeSchedules[agent,default:QuotaPollSchedule()].begin(now:now) else{return}
+        let generation=UUID();nativeGenerations[agent]=generation;let probe=probeNative
+        nativeTasks[agent]=Task.detached(priority:.utility) { [weak self] in
+            let result:Result<AgentQuotaSample,Error>
+            do {result = .success(try await probe(agent,interactive))} catch {result = .failure(error)}
+            guard !Task.isCancelled else{return}
+            await MainActor.run { [weak self] in
+                guard let self,!self.stopped,self.nativeRows[agent] != nil,self.nativeGenerations[agent]==generation else{return}
+                self.nativeTasks[agent]=nil
+                switch result {
+                case .success(let sample):
+                    guard sample.agent==agent else {
+                        self.nativeSchedules[agent,default:QuotaPollSchedule()].finish(success:false,now:now)
+                        self.nativeIssues[agent]=NativeQuotaFailure(reason:.invalid).localizedDescription
+                        self.publishNativeState();return
+                    }
+                    self.nativeSchedules[agent,default:QuotaPollSchedule()].finish(success:true,now:now)
+                    self.nativeIssues[agent]=nil;self.nativeRetryUntil[agent]=nil;self.accept(sample)
+                case .failure(let error):
+                    self.nativeSchedules[agent,default:QuotaPollSchedule()].finish(success:false,now:now)
+                    let failure=error as? NativeQuotaFailure
+                    self.nativeIssues[agent]=failure?.localizedDescription ?? NativeQuotaFailure(reason:.unavailable).localizedDescription
+                    if let failure,[NativeQuotaFailure.Reason.changed,.login,.expired,.authorization,.permissions].contains(failure.reason) {self.samples[agent]=nil;self.publish()}
+                    if failure?.reason == .changed {self.nativeSchedules[agent]=QuotaPollSchedule();self.nativeRetryUntil[agent]=now.addingTimeInterval(5)}
+                    if let wait=failure?.retryAfter,wait>0 {self.nativeRetryUntil[agent]=now.addingTimeInterval(wait)}
+                }
+                self.publishNativeState()
+            }
+        }
+        publishNativeState()
+    }
     private func pollAntigravity(now:Date) {
         guard let row=antigravityIntegration,antigravitySchedule.begin(now:now) else{return}
         let probe=probeAntigravity
@@ -287,5 +361,5 @@ final class AgentQuotaCenter {
         antigravitySnapshots=snapshots
         onAntigravityChange?(snapshots)
     }
-    deinit {timer?.cancel();workCancellation.cancel();antigravityTask?.cancel()}
+    deinit {timer?.cancel();workCancellation.cancel();antigravityTask?.cancel();nativeTasks.values.forEach{$0.cancel()}}
 }

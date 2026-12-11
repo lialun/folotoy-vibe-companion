@@ -18,6 +18,8 @@ plays its existing chime. Voice retains priority. No cloud push account is neede
 | Gemini CLI | User command hooks | AfterAgent, Notification(ToolPermission) |
 | Qwen Code | User command hooks | Stop, PermissionRequest, supported question-only PreToolUse |
 | Antigravity IDE and CLI | Shared user command hook | Stop, classified as completion or failure |
+| Cursor IDE | Native hooks.json command | stop: completed/error; cancellation filtered |
+| Kimi Code | Native local plugin | Stop, PermissionRequest, StopFailure |
 
 These are adapter capabilities, not a claim that every release or entry point
 has passed an end-to-end test. The app distinguishes detection, installation,
@@ -32,6 +34,8 @@ Existing exact-event retry filtering remains three seconds, with bounded desktop
 bookkeeping. There is no delayed candidate queue or cancellation hook.
 Ordinary tool successes/failures, generic idle, startup and resolved events do
 not generate alerts.
+
+See [Cursor and Kimi Code](native-agents.md) for setup, quota access, manual Cursor authorization and verification limits. Kimi preparation alone is not installation; activate it in the native plugin manager.
 
 ## Antigravity quotas
 

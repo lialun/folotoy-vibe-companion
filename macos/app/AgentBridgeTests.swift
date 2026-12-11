@@ -49,6 +49,6 @@ enum AgentBridgeTests {
         for i in 0..<12 {var next=sample;next=AgentQuotaSample(id:"sample-\(i)",agent:.custom("custom-\(i)"),owner:"opaque-owner",captured:now,items:next.items,name:"Agent \(i)");center.accept(next,now:now)}
         check(center.samples.count==7,"custom quota sources have a fixed memory bound")
         center.tick(now:now.addingTimeInterval(930));check(center.samples.isEmpty,"custom quota expiry clears all rows")
-        check(AgentID.allCases.count==8 && (try? JSONDecoder().decode(AgentID.self,from:Data("\"codex\"".utf8))) == .codex,"builtin identity remains wire compatible")
+        check(AgentID.allCases.count==10 && (try? JSONDecoder().decode(AgentID.self,from:Data("\"codex\"".utf8))) == .codex,"builtin identity remains wire compatible")
     }
 }

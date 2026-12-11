@@ -12,6 +12,14 @@
 
 ## Unreleased
 
+## v1.0.5 - 2026-12-11
+
+- Desktop-only release: add Cursor completion/failure alerts and account quota reads from its existing desktop login.
+- Add Kimi Code completion, approval and failure alerts through its native plugin, plus scheduled quota reads using existing CLI credentials or an official API key.
+- Refresh both integrations without a conversation prerequisite; bound requests, preserve existing configuration, isolate account changes and cancel work on sleep or removal.
+- Keep device firmware 1.0.4. No new firmware is distributed or required for this release.
+- Universal build and automated integration tests passed; real Cursor/Kimi client and account acceptance, physical device acceptance and Intel runtime remain unverified.
+
 ## v1.0.4 - 2026-12-10
 
 - Refresh independently queryable Agent quotas on startup and every five minutes without a conversation prerequisite, with sleep/resume, failure backoff and uninstall cleanup.

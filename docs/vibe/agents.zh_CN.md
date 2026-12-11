@@ -17,6 +17,8 @@ Vibe 伴侣接收本机 Agent 的生命周期事件，向配对设备发送简�
 | Gemini CLI | 用户命令 Hook | AfterAgent、Notification(ToolPermission) |
 | Qwen Code | 用户命令 Hook | Stop、PermissionRequest、支持的提问工具 PreToolUse |
 | Antigravity IDE 和 CLI | 共用用户命令 Hook | Stop，区分完成和出错 |
+| Cursor IDE | 原生 hooks.json 命令 | stop：完成／出错，过滤取消 |
+| Kimi Code | 原生本地插件 | Stop、PermissionRequest、StopFailure |
 
 这是适配器能力，不代表所有版本、所有入口已经通过端到端实测。客户端区分检测到、
 已安装和实际收到事件。Gemini、ZCode 暂未配置通用的结构化提问回调。Codex 的工具
@@ -25,6 +27,8 @@ Hook 可能存在覆盖例外。Stop 只报告自身停止边界，其他插件�
 忽略事件不延长这个窗口。不同 Agent／会话互不影响，缺少会话标识时不做会话合并。
 保留原有三秒精确事件重试去重，电脑端记录有界。不保存延迟候选，不依赖取消回调。
 普通工具成功／失败、泛化的空闲、启动和已处理事件均不产生提醒。
+
+详见 [Cursor 与 Kimi Code](native-agents.zh_CN.md)：安装、额度读取、Cursor 手动授权与验证限制。Kimi 仅准备文件不代表已安装，需在原生插件管理中启用。
 
 ## Antigravity 额度
 

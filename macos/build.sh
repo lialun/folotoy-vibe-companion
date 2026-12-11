@@ -64,7 +64,14 @@ cc -std=c11 -Wall -Wextra -Werror -I"${root}/main/vibe" \
     "${root}/tests/vibe/test_radio_stream.c" "${root}/main/vibe/adpcm.c" \
     -o "${out}/objects/radio-vector"
 "${out}/objects/radio-vector" "${out}/objects/radio-vector.bin"
-"${app}/Contents/MacOS/VibeCompanion" --self-test --agent-tests
+"${app}/Contents/MacOS/VibeCompanion" --self-test --agent-tests --native-wire-output "${out}/objects/native-agent-fixtures"
+cc -std=c11 -Wno-deprecated-declarations -I"${root}/tests/vibe/vendor/cjson" \
+    -c "${root}/tests/vibe/vendor/cjson/cJSON.c" -o "${out}/objects/native-agent-cjson.o"
+cc -std=c11 -Wall -Wextra -Werror -I"${root}/main/vibe" -I"${root}/tests/vibe/vendor/cjson" \
+    "${root}/tests/vibe/test_native_agent_wire.c" "${root}/main/vibe/quota.c" \
+    "${root}/main/vibe/agent_alert.c" "${root}/main/vibe/trusted_computers.c" \
+    "${out}/objects/native-agent-cjson.o" -lm -o "${out}/objects/native-agent-wire"
+"${out}/objects/native-agent-wire" "${out}/objects/native-agent-fixtures"
 "${app}/Contents/MacOS/VibeCompanion" --self-test --vectors "${out}/objects/voice-vector.bin" --voice-v2-vector "${out}/objects/voice-v2-vector.bin" --radio-vector "${out}/objects/radio-vector.bin"
 ditto -c -k --sequesterRsrc --keepParent "${app}" "${out}/VibeCompanion-${version}-macOS.zip"
 if [[ "${VIBE_NOTARIZE:-0}" == 1 ]]; then

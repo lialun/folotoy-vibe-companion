@@ -4,6 +4,8 @@
 
 **使用前必须同时安装最新版设备固件，并将各台 Mac 的 Vibe 伴侣桌面 App 升级到最新版。两端更新完成后再连接使用。**
 
+本次仅桌面端更新到 1.0.5，最新兼容设备固件仍为 1.0.4。将 Mac App 升级到 1.0.5 即可；设备已安装 1.0.4 时无需再次刷机。
+
 支持 **macOS 13+**，Apple Silicon 和 Intel 通用。从
 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest) 下载 DMG 或 ZIP。
 

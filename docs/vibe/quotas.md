@@ -2,7 +2,7 @@
 
 # Agent quotas
 
-Quota collection uses the existing Agent integration controls. There is no quota login, API-key form, browser-cookie import, or Keychain prompt. Collection failures are local diagnostics only; they never create an error card or interrupt Agent notifications.
+Quota collection uses the existing Agent integration controls. There is no extra quota login, API-key form or browser-cookie import. Encrypted Cursor sessions may require a Keychain confirmation on an explicit manual refresh; background reads never request authentication UI. Collection failures are local diagnostics only; they never create an error card or interrupt Agent notifications.
 
 ## Implemented sources
 
@@ -13,6 +13,8 @@ Quota collection uses the existing Agent integration controls. There is no quota
 - Custom Agents: **Connect your own Agent** prepares the helper and provides a copyable prompt covering notifications and quotas. [Local callback contract](agents-custom.md).
 - Antigravity: the companion queries the running IDE and the signed-in standalone CLI. Results for the same verified account merge into one quota card. [Antigravity setup](agents.md#antigravity-quotas).
 - Other notification integrations remain available. Additional quota sources are not enabled without a verified one-click path and real remaining-quota data. Local token counts are not a substitute.
+
+- Cursor and Kimi Code: read-only native account collectors with five-minute polling, account-change fencing and cancellation. See [native adapters](native-agents.md) for supported sources and setup.
 
 ## Automatic refresh and cadence
 

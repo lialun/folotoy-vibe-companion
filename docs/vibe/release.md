@@ -90,6 +90,12 @@ Creating a repository, pushing source and publishing a release are external
 actions. Prepare and review the concrete files and obtain publishing
 authorization before pushing a release tag: the tag starts automatic publication.
 
+## Desktop-only maintenance releases
+
+When no device runtime change is needed, publish a desktop-only GitHub Release and state the compatible existing firmware version prominently. Do not attach a newly built firmware image or update the community firmware listing. Update the product version, both changelogs and release notes; build and validate universal desktop packages for that exact version.
+
+The tag-push workflow above always publishes firmware too. For a desktop-only release, push the reviewed source commit to `main`, then use `gh release create <version-tag> --target <full-commit-sha> --notes-file <notes-file>` with the verified desktop assets. Let GitHub create the tag as part of this manual release; do not push a release tag to the combined build workflow. Attach DMG, ZIP, notices, standalone setup instructions and portable SHA-256 checksums. Record actual verification limits and confirm the published asset list contains no firmware.
+
 ## Local release review
 
 Keep each candidate in a fresh output directory so old versions are not mixed:

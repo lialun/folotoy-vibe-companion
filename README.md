@@ -60,11 +60,14 @@ Wi-Fi 与蓝牙同时传输语音，电脑自动合并、去重。一条链路�
 | Claude Code | 完成、审批、提问 | 从状态栏回调采集五小时／每周额度 |
 | OpenCode | 完成、审批、提问、失败 | Go 套餐五小时／每周／每月额度 |
 | Antigravity | IDE／CLI 任务提醒，事件范围见文档 | 复用已有登录，独立定时查询额度 |
+| Cursor（开发版） | IDE 完成、出错 | 复用桌面登录，读取套餐比例与重置时间 |
+| Kimi Code（开发版） | 原生插件完成、审批、出错 | 有效 CLI 登录或已有 Key 的原生套餐额度 |
 | DeepSeek Harness | 完成、审批、提问 | 原生账户或已有 API Key 的独立币种余额 |
 | ZCode、Gemini CLI、Qwen Code | 支持内置提醒集成，事件范围见文档 | 可通过支持查询的适配器接入真实额度 |
 | 自己的 Agent | 支持本机回调的任务提醒 | 支持百分比、多个窗口、模型额度或金额余额 |
 
 在桌面端安装常用 Agent 集成，沿用已有登录。想接入自己的 Agent，复制 App 内的提示词交给大模型，完成提醒与额度回调适配。
+Cursor／Kimi Code 接入从桌面端 1.0.5 起提供；设备继续使用 1.0.4 固件，无需重新刷机。[接入与验证说明](docs/vibe/native-agents.zh_CN.md)。
 具体字段取决于 Agent 提供的数据，获取不到时安静跳过。[查看接入说明](docs/vibe/agents.zh_CN.md) · [额度说明](docs/vibe/quotas.zh_CN.md)
 
 ## 不止工作提醒

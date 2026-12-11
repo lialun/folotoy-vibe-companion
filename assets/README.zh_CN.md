@@ -134,3 +134,7 @@ bash tools/render_readme.sh
 [LVGL](https://github.com/lvgl/lvgl/tree/v9.5.0) 和[乐鑫组件库](https://components.espressif.com/)。
 变更依赖时，同步核对许可、更新保留副本和打包标签。音频组件许可与本项目自有源码
 的 MIT 许可不同。
+
+## 原生 Agent 适配参考
+
+Cursor 与 Kimi 额度／认证模块改编自 MIT 许可的 [CodexBar](https://github.com/steipete/CodexBar/tree/d4cbf1187d37fa947095c7ae920ceca71081dca0)与 [AgentMeter](https://github.com/fdtorres1/AgentMeter/tree/34688430cc1fa430607246357fa7c175f5440f99)。完整许可保留于 [codexbar.txt](licenses/codexbar.txt)和 [agentmeter.txt](licenses/agentmeter.txt)，随桌面／发布声明打包；不携带上游音效包、浏览器导入框架或界面。

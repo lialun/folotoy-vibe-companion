@@ -2,7 +2,7 @@
 
 # Agent 额度
 
-额度采集沿用现有 Agent 集成按钮，不增加额度登录、API Key 表单、浏览器 Cookie 导入或钥匙串授权。采集失败只记录本机诊断，不出现错误卡片，也不影响 Agent 提醒。
+额度采集沿用现有 Agent 集成按钮，不增加额外额度登录、API Key 表单或浏览器 Cookie 导入；Cursor 加密会话可能需要用户在手动刷新时确认钥匙串访问，后台不请求认证 UI。采集失败只记录本机诊断，不出现错误卡片，也不影响 Agent 提醒。
 
 ## 已实现来源
 
@@ -13,6 +13,8 @@
 - 自定义 Agent：点击“接入自己的 Agent”准备 helper，复制同时包含提醒和额度的接入提示词。[本机回调协议](agents-custom.zh_CN.md)。
 - Antigravity：伴侣查询正在运行的 IDE 和已登录的独立 CLI。账号核对一致时，合并为一张额度卡片。[Antigravity 接入说明](agents.zh_CN.md#antigravity-额度)。
 - 其他提醒集成继续可用。没有验证一键接入路径和真实剩余额度的来源暂不启用，本机 Token 数量不替代额度。
+
+- Cursor 与 Kimi Code：只读原生账户采集，每五分钟刷新，带账号变化隔离与取消处理；来源及安装方式见[原生适配器](native-agents.zh_CN.md)。
 
 ## 自动刷新与频率
 

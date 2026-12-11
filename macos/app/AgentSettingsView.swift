@@ -23,15 +23,32 @@ struct AgentSettingsView:View {
                             Text(row.agent.coverage).font(.system(size:11)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if row.agent == .dsh {
+                        if row.agent == .dsh || row.agent == .kimi {
                             Button("准备插件") { center.dshPathCopied=false;center.change(row,install:true) }.disabled(center.busy || !row.detected || preview)
                         } else {
                             Button(update ? "更新集成" : row.installed ? "移除集成" : "安装集成") { center.change(row,install:update || !row.installed) }.disabled(center.busy || !row.detected || preview)
                         }
                     }
                     if row.installed && row.agent != .antigravity {
-                        Text(row.agent == .codex ? "额度自动刷新 · 每 5 分钟 · 需 Codex CLI 已登录 ChatGPT" : row.agent == .opencode ? "Go 额度自动刷新 · 每 5 分钟 · 需插件服务运行" : row.agent == .dsh ? "DeepSeek 余额自动刷新 · 每 5 分钟 · 需重载插件" : row.agent == .claude ? "额度随使用更新 · 暂不支持独立查询" : "额度需接入支持查询的适配器")
+                        Text(row.agent == .cursor ? "额度自动刷新 · 每 5 分钟 · 复用 Cursor 已有登录" : row.agent == .kimi ? "额度自动刷新 · 每 5 分钟 · 需有效 Kimi Code 登录" : row.agent == .codex ? "额度自动刷新 · 每 5 分钟 · 需 Codex CLI 已登录 ChatGPT" : row.agent == .opencode ? "Go 额度自动刷新 · 每 5 分钟 · 需插件服务运行" : row.agent == .dsh ? "DeepSeek 余额自动刷新 · 每 5 分钟 · 需重载插件" : row.agent == .claude ? "额度随使用更新 · 暂不支持独立查询" : "额度需接入支持查询的适配器")
                             .font(.system(size:11)).foregroundStyle(.secondary)
+                    }
+                    if AgentAccountQuota.agents.contains(row.agent),row.installed {
+                        HStack {
+                            if let issue=center.nativeQuotaIssues[row.agent] {Text(issue).font(.system(size:11)).foregroundStyle(.secondary)}
+                            Spacer()
+                            Button(center.nativeQuotaBusy.contains(row.agent) ? "查询中…":"刷新额度") {center.refreshNativeQuota(row.agent)}
+                                .buttonStyle(.borderless).font(.system(size:11)).disabled(preview || center.busy || center.nativeQuotaBusy.contains(row.agent))
+                                .help(row.agent == .cursor ? "手动刷新可能需要你确认系统钥匙串访问":"读取 Agent 已有登录，不创建对话或续期登录")
+                        }
+                    }
+                    if row.agent == .kimi,row.detected {
+                        HStack {
+                            Text("在 Kimi Code 的 /plugins 中安装、更新或移除此本地插件").font(.system(size:11)).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("复制安装命令") {NSPasteboard.general.clearContents();NSPasteboard.general.setString(AgentNativeIntegration.kimiInstallCommand,forType:.string)}
+                                .font(.system(size:11)).buttonStyle(.borderless).disabled(preview || !FileManager.default.fileExists(atPath:AgentNativeIntegration.kimiBundle.appendingPathComponent("kimi.plugin.json").path))
+                        }
                     }
                     if let quota=center.quotaSamples.first(where:{$0.agent==row.agent}) {
                         ForEach(Array(quota.live(at:Date()).enumerated()),id:\.offset) { _,metric in

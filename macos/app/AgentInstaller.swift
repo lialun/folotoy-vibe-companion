@@ -23,6 +23,8 @@ enum AgentInstaller {
     }
     static func config(_ agent:AgentID)->URL {
         switch agent {
+        case .cursor:return home("CURSOR_CONFIG_DIR",".cursor").appendingPathComponent("hooks.json")
+        case .kimi:return AgentNativeIntegration.kimiHome.appendingPathComponent("plugins/installed.json")
         case .codex:return home("CODEX_HOME",".codex").appendingPathComponent("hooks.json")
         case .claude:return home("CLAUDE_CONFIG_DIR",".claude").appendingPathComponent("settings.json")
         case .zcode:return home("ZCODE_HOME",".zcode").appendingPathComponent("cli/config.json")
@@ -55,10 +57,10 @@ enum AgentInstaller {
                                         installed: hook?["enabled"] as? Bool != false && hook != nil)
             }
             let apps:[String]
-            switch id {case .codex:apps=["Codex"];case .claude:apps=["Claude"];case .opencode:apps=["OpenCode","OpenCode Dev"];case .dsh:apps=["DeepSeek Harness"];case .zcode:apps=["ZCode"];default:apps=[]}
+            switch id {case .cursor:apps=["Cursor"];case .kimi:apps=["Kimi Code"];case .codex:apps=["Codex"];case .claude:apps=["Claude"];case .opencode:apps=["OpenCode","OpenCode Dev"];case .dsh:apps=["DeepSeek Harness"];case .zcode:apps=["ZCode"];default:apps=[]}
             let roots=[URL(fileURLWithPath:"/Applications"),FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
             let app=roots.flatMap{root in apps.map{root.appendingPathComponent($0+".app")}}.first{FileManager.default.fileExists(atPath:$0.path)}
-            let cli=executable([id == .claude ? "claude" : id.rawValue])
+            let cli=executable(id == .cursor ? ["cursor-agent","cursor"]:[id == .claude ? "claude" : id.rawValue])
             let status=id == .dsh ? dshInstallation(profiles:home("DSH_HOME",".dsh").appendingPathComponent("profiles")) : installation(id,file:config(id))
             var row=AgentIntegration(agent:id,executable:cli,application:app,installed:status.installed)
             row.issue=status.issue
@@ -69,9 +71,11 @@ enum AgentInstaller {
     // Installation is read from native configuration, never inferred from a
     // previous event or from our prepared-but-not-installed plugin directory.
     static func installation(_ agent:AgentID,file:URL)->(installed:Bool,issue:String) {
+        if agent == .kimi {return AgentNativeIntegration.kimiInstallation(home:file.deletingLastPathComponent().deletingLastPathComponent())}
         guard FileManager.default.fileExists(atPath:file.path) else { return (false,"") }
         do {
             let root=try dictionary(JSONSerialization.jsonObject(with:Data(contentsOf:file),options:.json5Allowed),"配置")
+            if agent == .cursor {return (AgentNativeIntegration.cursorInstalled(root),"")}
             if agent == .antigravity {
                 guard let definition = try ownedAntigravityHook(root) else { return (false, "") }
                 return (true, definition["enabled"] as? Bool == false ? "Antigravity 中的 Hook 已禁用" : "")
@@ -165,6 +169,8 @@ enum AgentInstaller {
     static func command(_ id:AgentID,_ event:String)->String { quote(helper.path)+" "+marker+" "+id.rawValue+" "+event }
     static func events(_ id:AgentID)->[String] {
         switch id {
+        case .cursor:return ["stop"]
+        case .kimi:return AgentNativeIntegration.kimiEvents
         case .gemini:return ["AfterAgent","Notification"]
         case .zcode:return ["PermissionRequest","Stop"]
         case .antigravity:return ["Stop"]
@@ -187,6 +193,8 @@ enum AgentInstaller {
     }
     static func merged(_ original:[String:Any],agent:AgentID,install:Bool)throws->[String:Any] {
         var root=original
+        if agent == .cursor {return try AgentNativeIntegration.cursorMerged(original,install:install)}
+        if agent == .kimi {throw AgentInstallError(text:"Kimi Code 使用原生插件，请在 /plugins 中安装或移除")}
         if agent == .antigravity {
             _ = try ownedAntigravityHook(root)
             if install {
@@ -262,6 +270,10 @@ enum AgentInstaller {
     }
     static func change(_ row:AgentIntegration,install:Bool)throws->String {
         if install { try prepareHelper() }
+        if row.agent == .kimi {
+            if install {try AgentNativeIntegration.prepareKimi()}
+            return install ? "插件已准备，请在 Kimi Code 的 /plugins 中从本地目录安装："+AgentNativeIntegration.kimiBundle.path : "请在 Kimi Code 的 /plugins 中禁用或移除 Vibe 伴侣插件"
+        }
         if row.agent == .dsh {
             let target=try stage("dsh",name:"vibe-companion-dsh")
             if install,let cli=row.executable {
