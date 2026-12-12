@@ -182,7 +182,7 @@ enum AgentInstaller {
     static func codexStatus(_ event:String)->String {
         switch event {
         case "Stop":return "Vibe 伴侣 · 完成提醒"
-        case "PermissionRequest":return "Vibe 伴侣 · 等待审批"
+        case "PermissionRequest":return "Vibe 伴侣 · 检查审批提醒"
         case "PreToolUse":return "Vibe 伴侣 · 等待回答"
         default:return "Vibe 伴侣 · Agent 提醒"
         }

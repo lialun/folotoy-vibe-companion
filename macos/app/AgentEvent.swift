@@ -38,6 +38,8 @@ struct AgentEvent:Codable,Identifiable {
     static func parse(agent:AgentID,event:String="",payload:[String:Any])->AgentEvent? {
         let p=payload
         if ["parent_session_id","parentSessionID","parent_agent_id"].contains(where:{(p[$0] as? String)?.isEmpty==false}) || p["is_subagent"] as? Bool==true { return nil }
+        // Codex attaches these fields to child hooks, including PermissionRequest.
+        if agent == .codex, ["agent_id","agent_type","parent_thread_id"].contains(where:{(p[$0] as? String)?.isEmpty == false}) { return nil }
         let name=event.isEmpty ? (p["hook_event_name"] as? String ?? p["hookEventName"] as? String ?? "") : event
         let kind:AgentKind
         if agent == .cursor {
@@ -60,7 +62,9 @@ struct AgentEvent:Codable,Identifiable {
         } else {
             switch name {
             case "Stop","AfterAgent","completed":kind = .completed
-            case "PermissionRequest","approval":kind = .approval
+            case "PermissionRequest","approval":
+                guard agent != .codex || CodexApproval.needsUser(p) else { return nil }
+                kind = .approval
             case "input":kind = .input
             case "failed","StopFailure":kind = .failed
             case "PreToolUse":

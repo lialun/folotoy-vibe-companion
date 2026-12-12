@@ -37,6 +37,23 @@ not generate alerts.
 
 See [Cursor and Kimi Code](native-agents.md) for setup, quota access, manual Cursor authorization and verification limits. Kimi preparation alone is not installation; activate it in the native plugin manager.
 
+## Codex approval alerts
+
+Codex can run [PermissionRequest before automatic review](https://github.com/openai/codex/issues/28833).
+Vibe ignores child hooks and checks for an explicit user-input signal or reviewer.
+When neither is present, the helper checks the latest complete `turn_context` in
+the session file named by the hook. The session and turn must match, the reviewer
+must be `user`, and the policy must allow prompts. Unverified requests stay silent.
+This keeps automatic reviews out of recent events and device alerts. Questions
+and completion use their own hooks.
+
+The helper checks only local, user-owned rollout files under `$CODEX_HOME/sessions`
+(normally `~/.codex/sessions`). It searches up to 64 MiB from the end in bounded
+blocks with a 100 ms scan budget. Paths and file contents stay in the helper.
+It returns `{}` and leaves approval decisions to Codex. A later handoff from
+automatic review to a person can be missed if Codex emits no new signal.
+Check Codex for pending decisions. Launch the updated app to refresh the helper.
+
 ## Antigravity quotas
 
 The Antigravity card in **Agent notifications** updates automatically. The

@@ -30,6 +30,19 @@ Hook 可能存在覆盖例外。Stop 只报告自身停止边界，其他插件�
 
 详见 [Cursor 与 Kimi Code](native-agents.zh_CN.md)：安装、额度读取、Cursor 手动授权与验证限制。Kimi 仅准备文件不代表已安装，需在原生插件管理中启用。
 
+## Codex 审批提醒
+
+Codex 可能在[自动审核前触发 PermissionRequest](https://github.com/openai/codex/issues/28833)。
+伴侣会过滤子任务回调，优先检查是否需要用户操作的明确信号或审核方字段。
+两者都缺失时，助手读取 Hook 指向的会话文件中最近一条完整的 `turn_context`。
+会话和轮次必须匹配，审核方须为 `user`，且策略允许提示。无法核实的请求保持静默。
+自动审核不会进入最近事件或设备提醒。提问和完成仍使用各自的 Hook。
+
+助手只检查 `$CODEX_HOME/sessions`（默认为 `~/.codex/sessions`）内属于当前用户的本地会话文件。
+从文件末尾分块回查最多 64 MiB，扫描时间预算为 100 毫秒。路径和文件内容均留在助手进程内。
+助手返回 `{}`，审批决定仍由 Codex 处理。若自动审核随后转交人工且 Codex 没有再次发出信号，
+伴侣可能无法提醒，请以 Codex 内的待办为准。启动新版伴侣即可更新助手。
+
 ## Antigravity 额度
 
 「Agent 提醒」中的 Antigravity 额度会自动更新。伴侣启动、Passport 连接或重连时

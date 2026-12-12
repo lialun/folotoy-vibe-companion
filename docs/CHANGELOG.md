@@ -12,6 +12,13 @@
 
 ## Unreleased
 
+## v1.0.7 - 2026-12-12
+
+- Suppress false Codex approval alerts for automatic review and subagent requests, including when several conversations are active.
+- Check the reviewer for the matching session and turn before reporting a pending approval. Questions and task completions keep their separate alerts.
+- Leave unverified requests silent. A later handoff to a person can be missed when Codex sends no further event.
+- Update only the Mac app. Devices running firmware 1.0.4 need no flash.
+
 ## v1.0.6 - 2026-12-11
 
 - Desktop-only release: verify Antigravity root user turns before sending completion or failure alerts, suppress child Stops and deduplicate repeated notifications of the same turn beyond three seconds.

@@ -234,7 +234,8 @@ enum AgentNativeTests {
         var events=[AgentEvent]();try! receiver.start{events.append($0)}
         func invoke(_ agent:AgentID,_ event:String,_ payload:[String:Any])->String {
             let child=Process();child.executableURL=Bundle.main.executableURL;child.arguments=[AgentInstaller.marker,agent.rawValue,event]
-            var env=ProcessInfo.processInfo.environment;env["VIBE_AGENT_ENDPOINT"]=endpoint.path;child.environment=env
+            var env=ProcessInfo.processInfo.environment;env["VIBE_AGENT_ENDPOINT"]=endpoint.path
+            env["CODEX_HOME"]=home.path;child.environment=env
             let input=Pipe(),output=Pipe();child.standardInput=input;child.standardOutput=output;child.standardError=FileHandle.nullDevice
             try! child.run();let owned=OwnedSubprocess(child);defer{owned.close()}
             try! input.fileHandleForWriting.write(contentsOf:JSONSerialization.data(withJSONObject:payload));try! input.fileHandleForWriting.close()
@@ -265,6 +266,49 @@ enum AgentNativeTests {
         }
         wait({events.count==4},3)
         check(events.last?.agent == .kimi && events.last?.kind == .failed,"quoted plugin helper path works through a real native shell")
+        let session=UUID().uuidString.lowercased()
+        let file=home.appendingPathComponent("sessions/2026/12/12/rollout-2026-12-12T12-00-00-\(session)_\(UUID().uuidString).jsonl")
+        let request:[String:Any]=["session_id":session,"turn_id":"now","transcript_path":file.path,"permission_mode":"default"]
+        func row(_ turn:String,_ reviewer:String,_ policy:String="on-request")->String {
+            let body=["turn_id":turn,"approvals_reviewer":reviewer,"approval_policy":policy]
+            let data=try! JSONSerialization.data(withJSONObject:["type":"turn_context","payload":body])
+            return String(decoding:data,as:UTF8.self)+"\n"
+        }
+        func writeRows(_ rows:String) {
+            try! AgentInstaller.privateWrite(Data(rows.utf8),to:file,backup:false)
+        }
+        func permission(_ extra:[String:Any]=[:]) {
+            let result=invoke(.codex,"PermissionRequest",request.merging(extra){_,new in new})
+            check(result.trimmingCharacters(in:.whitespacesAndNewlines)=="{}","Codex permission callback always abstains")
+        }
+        permission() // Unavailable metadata.
+        writeRows(row("before","user")+row("now","auto_review"))
+        permission()
+        permission(["session_id":UUID().uuidString])
+        writeRows(row("now","user","never"))
+        permission()
+        writeRows(row("now","user")+row("next","auto_review"))
+        permission() // A delayed callback must not use an earlier user turn.
+        writeRows(row("before","auto_review")+row("now","user")+String(repeating:"x",count:512*1024-12)+"\n")
+        permission(["agent_id":"worker"])
+        permission(["agent_type":"explorer"])
+        permission(["approvals_reviewer":"guardian_subagent"])
+        permission(["requires_user_input":false])
+        permission(["turn_id":"unrelated"])
+        permission(["session_id":UUID().uuidString])
+        check(!CodexApproval.needsUser(request,home:home.appendingPathComponent("other")),"reject paths outside Codex home")
+        RunLoop.current.run(until:Date().addingTimeInterval(0.08))
+        check(events.count==4,"auto review, children and unverifiable requests never enter IPC")
+        permission() // Context straddles a block boundary.
+        wait({events.count==5},2)
+        check(events.last?.kind == .approval && events.last?.session==session,"manual approval survives prior automatic requests")
+        check(!String(decoding:try! JSONEncoder().encode(events.last!),as:UTF8.self).contains("jsonl"),"rollout path is private")
+        writeRows(row("now","auto_review"))
+        permission(["requires_user_input":true])
+        _=invoke(.codex,"PreToolUse",request.merging(["tool_name":"request_user_input"]){_,new in new})
+        _=invoke(.codex,"Stop",request)
+        wait({events.count==8},2)
+        check(events.suffix(3).map(\.kind)==[.approval,.input,.completed],"explicit human escalation, questions and completion survive auto mode")
         withExtendedLifetime(receiver){}
     }
 }

@@ -1,33 +1,21 @@
 **English** · [简体中文](release-notes.zh_CN.md)
 
-# Vibe Companion v1.0.6
+# Vibe Companion v1.0.7
 
-**Voice input, Agent alerts and quota management, with quick switching between Macs.**
+**This update is for the Mac app only. Keep [device firmware 1.0.4](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.0.4). No reflash is needed.**
 
-This desktop-only release fixes Antigravity child-task alerts and repeated notifications of the same turn.
+## Fewer false Codex approval alerts
 
-## What's new
+Codex can request permission before automatic review begins. This used to trigger repeated alerts when several conversations were running. Vibe now filters subagent callbacks and checks the reviewer for the current session and turn. Questions and task completions still trigger separate alerts. Vibe never approves requests or changes your Codex permission settings.
 
-- **Antigravity:** verify the root conversation's user turn before completion or failure alerts. Suppress child Stops and delayed duplicates of the same turn, while retaining independent alerts for new turns with identical prompts.
-- **DeepSeek Harness:** no longer accept events when its Agent service cannot identify root Agents, preventing unknown child events from becoming root alerts.
-- **Other Agents:** audit completion events and parent-session filters. Keep native Stop/SubagentStop separation in current Codex without adding legacy compatibility.
-- Retain voice input, existing Agent alerts and quotas, and switching between up to four computers. Wi-Fi and Bluetooth continue to operate independently or complement delivery.
+When Vibe cannot verify that a request needs a person, it stays silent. If automatic review later hands a request to you without a new event, Vibe may miss it. Check Codex for pending decisions.
 
-## Upgrade and use
+## How to update
 
-**Upgrade the Mac app to 1.0.6 and keep device firmware 1.0.4. No flash is needed and no new firmware is published. Devices older than 1.0.4 should first install firmware from the previous 1.0.4 release.**
+1. Download either the DMG or the ZIP. The universal app supports Apple Silicon and Intel Macs running macOS 13 or later. Verify the file with `SHA256SUMS.txt`.
+2. Quit Vibe Companion, replace the app in Applications and reopen it. Startup refreshes the existing helper automatically. You can keep your current Codex integration.
+3. The app uses ad-hoc signing without Apple notarization. Confirm launch or renew permissions if macOS prompts you. See the [installation guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.0.7/docs/vibe/install.md) and [alert behavior](https://github.com/lialun/folotoy-vibe-companion/blob/v1.0.7/docs/vibe/agents.md).
 
-Quit the old app, replace it with the universal app from the DMG or ZIP, then restart. The existing Antigravity helper refreshes at desktop startup; no extra Hook is needed. For DSH, prepare the updated plugin in companion settings, update it inside DSH and reload the service. A desktop update alone does not replace DSH's installed plugin copy.
+## Build and verification
 
-Packages use free ad-hoc signing and are not Apple notarized. Renew launch confirmation or Accessibility/local-network permissions if macOS requests them. See the [installation guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.0.6/docs/vibe/install.md) and [Agent setup and audit](https://github.com/lialun/folotoy-vibe-companion/blob/v1.0.6/docs/vibe/agents.md).
-
-## Validation and limitations
-
-- Complete repository gate, universal arm64/x86_64 build, real Hook subprocesses, authenticated loopback IPC, child isolation, delayed transcript writes and duplicates beyond three seconds passed, alongside package and existing audio/network regression tests.
-- Antigravity transcript reads run in the background with bounded size, deadlines and retries, adding no device memory use. Unverifiable identity or turn information suppresses the candidate.
-- If Antigravity reports only a parent waiting on children and omits the final parent Stop, an alert can still be missed. Other Stop hooks continuing execution afterwards can still cause early alerts.
-- Live multi-Agent acceptance, individual real-account acceptance of the other Agents and physical Intel runtime remain unverified. Source/fixture audits are not live-client acceptance. Desktop launch and device reconnection were observed after installing the fix candidate.
-
-## Build from source
-
-Run `bash macos/build.sh` to build universal desktop packages and execute native tests, and `./tools/validate.sh` for the complete gate. Verify downloads with `SHA256SUMS.txt`. This Release contains desktop assets only.
+Run `bash macos/build.sh` for the universal packages and native tests, and `./tools/validate.sh` for the complete repository checks. Tests cover automatic review, manual approvals, subagents and callbacks across turns. Live manual approval, clean installation, physical Intel hardware and device chime and screen wake remain unverified.
