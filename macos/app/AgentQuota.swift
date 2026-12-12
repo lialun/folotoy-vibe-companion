@@ -26,7 +26,7 @@ struct AgentQuotaMetric:Codable,Equatable {
         guard AgentQuotaSample.ascii(label,24),kind==1 || kind==2 else { return false }
         if let reset=resetsAt { guard reset.isFinite,reset>now.timeIntervalSince1970,reset-now.timeIntervalSince1970<=366*86400 else{return false} }
         if kind==1 { return remaining.isFinite && (0...100).contains(remaining) && (0...527040).contains(minutes) }
-        return amount.range(of:#"^[0-9]{1,12}(\.[0-9]{1,2})?$"#,options:.regularExpression) != nil && currency.range(of:#"^[A-Z]{3}$"#,options:.regularExpression) != nil
+        return amount.range(of:#"^[0-9]{1,12}(\.[0-9]{1,2})?\z"#,options:.regularExpression) != nil && currency.range(of:#"^[A-Z]{3}\z"#,options:.regularExpression) != nil
     }
 }
 struct AgentQuotaSample:Codable,Equatable,Identifiable {
@@ -251,18 +251,20 @@ final class AgentQuotaCenter {
         // Backward-compatible with older helpers; activity never gates polling.
         tick(now:now)
     }
-    func accept(_ incoming:AgentQuotaSample,now:Date=Date()) {
-        guard (incoming.agent.isCustom || installed.contains(incoming.agent)),incoming.valid(at:now) else{return}
-        guard samples[incoming.agent]?.id != incoming.id else{return}
-        if let current=samples[incoming.agent],current.captured>incoming.captured{return}
+    @discardableResult func accept(_ incoming:AgentQuotaSample,now:Date=Date())->AgentReceipt {
+        guard (incoming.agent.isCustom || installed.contains(incoming.agent)),incoming.valid(at:now) else{return .rejected}
+        guard samples[incoming.agent]?.id != incoming.id else{return .duplicate}
+        if let current=samples[incoming.agent],current.captured>incoming.captured{return .older}
         if incoming.agent == .claude {
             if let current=samples[.claude],current.owner==incoming.owner,now<(next[.claude] ?? .distantPast) {
                 if pendingClaude == nil || pendingClaude!.captured<=incoming.captured {pendingClaude=incoming}
-                return
+                return .deferred
             }
             pendingClaude=nil;next[.claude]=now.addingTimeInterval(AgentQuotaSample.interval)
         }
+        guard !incoming.agent.isCustom || !incoming.live(at:now).isEmpty else{return .rejected}
         samples[incoming.agent]=incoming;publish(now:now)
+        return samples[incoming.agent]?.id==incoming.id ? .accepted:.capacity
     }
     private func publish(now:Date=Date()) {
         samples=samples.filter{!$0.value.live(at:now).isEmpty}

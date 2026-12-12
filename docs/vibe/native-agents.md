@@ -2,7 +2,7 @@
 
 # Cursor and Kimi Code integrations
 
-Available in desktop 1.0.5 or later. Existing 1.0.4 device firmware supports its metadata protocol; no firmware update is needed.
+Available since desktop 1.0.5. For 1.1.0, update the firmware and desktop app together.
 
 These desktop adapters reuse the released custom-Agent alert and quota protocol. They do not add firmware tasks, queues, fonts or cache capacity. The existing bounded source and multipart-memory budgets remain in effect.
 

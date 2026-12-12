@@ -6,6 +6,7 @@
 #include "bsp_battery.h"
 #include "power.h"
 #include "peer.h"
+#include "clock_sync.h"
 #include "ble.h"
 #include "driver/usb_serial_jtag.h"
 #include "bsp_button.h"
@@ -15,6 +16,7 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "media_workspace.h"
 #include "freertos/task.h"
 #include "esp_mac.h"
@@ -265,7 +267,8 @@ static void receive_json(vibe_msg_t *message) {
         v_status.radio_pcm=integer(o,"radioFormats",&radio_formats,0,255) && (radio_formats&(1u<<(V_RADIO_FORMAT-1)));
         if (!had_radio_pcm && v_status.radio_pcm && v_model.radio_active && v_model.radio_requested && !v_model.recording) vibe_audio_request(V_RADIO_CHANGED);
         const cJSON *ep=cJSON_GetObjectItemCaseSensitive(o,"epoch");
-        if (cJSON_IsNumber(ep) && ep->valuedouble>=1700000000 && ep->valuedouble<=4102444800) {
+        if (cJSON_IsNumber(ep) && ep->valuedouble>=1700000000 && ep->valuedouble<=4102444800 &&
+            vibe_clock_adjust_needed(time(NULL),(int64_t)ep->valuedouble)) {
             struct timeval tv={.tv_sec=(time_t)ep->valuedouble}; settimeofday(&tv,NULL);
         }
         const cJSON *tz=cJSON_GetObjectItemCaseSensitive(o,"tz");
@@ -396,7 +399,22 @@ static void execute(unsigned actions) {
         if (forget_computer(NULL)) vibe_network_release();
     }
 }
+/* A heap failure may occur in an ISR, while the cache is disabled, or
+ * during logging. Record only numbers here, never allocate or print. */
+static portMUX_TYPE failure_mux=portMUX_INITIALIZER_UNLOCKED;
+static uint32_t failed_allocations,last_failed_bytes,last_failed_caps;
+static void IRAM_ATTR record_alloc_failure(size_t bytes,uint32_t caps,const char *function) {
+    (void)function;
+    portENTER_CRITICAL_SAFE(&failure_mux);
+    if (failed_allocations<UINT32_MAX) ++failed_allocations;
+    last_failed_bytes=(uint32_t)bytes;last_failed_caps=caps;
+    portEXIT_CRITICAL_SAFE(&failure_mux);
+}
 static void report_memory(void) {
+    portENTER_CRITICAL(&failure_mux);
+    unsigned failures=failed_allocations,bytes=last_failed_bytes,caps=last_failed_caps;
+    portEXIT_CRITICAL(&failure_mux);
+    if (failures) ESP_LOGW(TAG,"Heap allocation failures=%u last_bytes=%u caps=0x%x",failures,bytes,caps);
     static const char *const names[]={"main","vibe_audio","vibe_net","vibe_weather","taskLVGL","nimble_host"};
     ESP_LOGI(TAG,"Memory free=%u largest=%u minimum=%u",(unsigned)esp_get_free_heap_size(),
         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),(unsigned)esp_get_minimum_free_heap_size());
@@ -409,6 +427,7 @@ static void report_memory(void) {
     }
 }
 void app_main(void) {
+    ESP_ERROR_CHECK_WITHOUT_ABORT(heap_caps_register_failed_alloc_callback(record_alloc_failure));
     v_mutex=xSemaphoreCreateMutex(); v_queue=xQueueCreate(12,sizeof(vibe_msg_t));
     if (!v_mutex || !v_queue) { ESP_LOGE(TAG,"No controller memory"); return; }
     esp_err_t n=nvs_flash_init();
@@ -545,11 +564,14 @@ void app_main(void) {
         vibe_quota_expire(&v_quotas,now);
         unsigned info_pages=(v_prefs.weather_enabled && v_status.forecast.valid?4:0)+vibe_quota_pages(&v_quotas,now);
         if(v_model.info_pages!=info_pages){v_model.info_pages=info_pages;if(v_model.weather_page>=info_pages)v_model.weather_page=0;v_model.info_rotated_ms=now;}
-        v_model.info_blocked=v_status.agent_alert.visible || connection_prompt || v_status.switching;
+        v_model.info_blocked=connection_prompt || v_status.switching;
+        v_model.alert_visible=v_status.agent_alert.visible;
         execute(vibe_model_tick(&v_model,now));
-        if (v_status.agent_alert.visible) { v_model.screen_on=true;v_model.last_activity_ms=now; }
         int bl=v_model.screen_on ? v_model.brightness : 0;
         xSemaphoreGive(v_mutex);
+        /* Restore interactive radio timing in parallel with LCD and codec
+         * startup, before the first audio packet or the next heartbeat. */
+        if (bl && !screen_awake) vibe_network_wake();
         // Refresh for the first visible frame after standby, then once a minute
         // while visible. No fuel-gauge reads or extra timer while blanked.
         if (bl && (!screen_awake || now-battery_at>=60000)) {
@@ -567,16 +589,21 @@ void app_main(void) {
             if (bsp_lvgl_set_sleep(!bl)==ESP_OK) {
                 if (bl) { vibe_ui_refresh();bsp_display_backlight(bl);atomic_store_explicit(&screen_visible,true,memory_order_release); }
                 else if (screen_awake) {
+                    /* Stop any outstanding radio slide once, then omit UI
+                     * snapshots for the remaining blank heartbeats. */
+                    vibe_ui_refresh();
                     ESP_ERROR_CHECK(esp_pm_lock_release(screen_pm_lock));
                     screen_awake=false;
                 }
                 last_bl=bl;
                 vibe_power_screen(bl!=0);
-                vibe_network_wake();
+                if (!bl) vibe_network_wake();
                 ESP_LOGI(TAG,"Screen %s",bl?"awake":"asleep");
             }
         }
-        if ((have && msg.type==V_MSG_KEY) || now-painted>=200) { vibe_ui_refresh(); painted=now; }
+        if ((bl || screen_awake) && ((have && msg.type==V_MSG_KEY) || now-painted>=200)) {
+            vibe_ui_refresh();painted=now;
+        }
         if (now>=profile_at) {
             xSemaphoreTake(v_mutex,portMAX_DELAY);bool realtime=v_model.recording || v_status.audio_busy;xSemaphoreGive(v_mutex);
             if (!realtime && usb_serial_jtag_is_connected()) report_memory();

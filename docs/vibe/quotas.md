@@ -10,7 +10,7 @@ Quota collection uses the existing Agent integration controls. There is no extra
 - Claude Code: the integration wraps the official status-line command. It forwards the `rate_limits` fields during actual use and preserves the original command's output. Repeated redraws retain their observation ID and capture time, including across desktop restarts. Only normalized counters are forwarded, never the original status-line payload. Existing installations can use **Update integration**; removal restores the previous status-line object when the wrapper is still ours.
 - OpenCode Go: the installed plugin resolves the Agent’s currently selected OpenCode connection and reads the official Go usage endpoint. Five-hour, weekly and monthly allowances retain independent percentages and reset times. No credentials leave that Agent process or are sent to the bridge.
 - DeepSeek Harness: the native Cordis plugin queries the mounted `deepseekAccount` balance service when signed in; otherwise it resolves only the host's `DEEPSEEK_API_KEY` reference and uses read-only GET at the fixed official `https://api.deepseek.com/user/balance` endpoint, with redirects disabled. It queries on load and every five minutes while DSH runs, without a conversation. Recharge and bonus wallets are totaled only within the same currency; CNY and USD remain separate, rounded to cents with decimal arithmetic. Negative, out-of-range or malformed values are omitted. Credentials stay in DSH; no credential files or browser cookies are scanned. Account/key changes during a query discard its result. [Official API balance contract](https://api-docs.deepseek.com/api/get-user-balance/) and [DSH account service](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/credentials).
-- Custom Agents: **Connect your own Agent** prepares the helper and provides a copyable prompt covering notifications and quotas. [Local callback contract](agents-custom.md).
+- Custom Agents: **Connect your own Agent** prepares the helper and provides a choice of prompts for alerts, quotas or both. [Local callback contract](agents-custom.md).
 - Antigravity: the companion queries the running IDE and the signed-in standalone CLI. Results for the same verified account merge into one quota card. [Antigravity setup](agents.md#antigravity-quotas).
 - Other notification integrations remain available. Additional quota sources are not enabled without a verified one-click path and real remaining-quota data. Local token counts are not a substitute.
 
@@ -21,7 +21,7 @@ Quota collection uses the existing Agent integration controls. There is no extra
 On an authenticated Passport connection or reconnection, the companion resends
 live cached quotas and requests new observations from every available queryable
 source. It queries Codex and Antigravity directly and signals OpenCode Go,
-DeepSeek Harness and v3 custom quota adapters through a local refresh notice.
+DeepSeek Harness and custom quota adapters with automatic polling through a local refresh notice.
 Passive sources continue to supply observations when available. Cached data
 keeps its original expiry.
 
@@ -34,7 +34,7 @@ The OpenCode Go plugin performs an initial query when loaded and continues every
 
 Failures back off to ten and twenty minutes; OpenCode Go and the DeepSeek API-key collector also honor a longer server Retry-After. No model request is issued to obtain a quota. Claude remains a passive source: it receives fresh official status-line observations during actual use, coalescing them for five-minute delivery while retaining capture time. Its installed integration cannot promise unattended polling without a verified independent query. Other built-in alert integrations do not gain quota access just by installing hooks.
 
-The v3 **Connect your own Agent** prompt requires an initial read and independent five-minute polling in the provider's existing persistent plugin/service, with single-flight requests, timeouts, backoff, sleep/resume handling and uninstall cleanup. Existing custom adapters must be upgraded by applying the new prompt; updating the companion does not rewrite third-party adapters or create an operating-system service for them. The helper accepts metadata; it does not run a provider query or scheduler.
+For providers with a verified read-only query and a persistent runtime, the v5 **Connect your own Agent** prompt requires an initial read and independent five-minute polling in the provider's existing persistent plugin/service, with single-flight requests, timeouts, backoff, sleep/resume handling and uninstall cleanup. Existing schema 1 callbacks still work. Apply the new prompt to upgrade collection. Updating the companion does not rewrite adapters or create a background service. The adapter handles provider queries and scheduling. The helper receives metadata.
 
 ## Freshness and ownership
 

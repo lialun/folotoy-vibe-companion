@@ -53,7 +53,7 @@ void vibe_radio_status(unsigned state,const char *detail) { (void)detail;v_statu
 void vibe_radio_played(const char *url) { assert(!strcmp(url,"http://test/audio")); }
 esp_err_t esp_wifi_set_ps(wifi_ps_type_t mode) {assert(network_effect);ps=mode;return ESP_OK;}
 static void network_radio(bool active) {
-    vibe_wifi_power_action_t action=vibe_wifi_power_next(&network_policy,true,false,voice_tail,active);
+    vibe_wifi_power_action_t action=vibe_wifi_power_next(&network_policy,true,false,voice_tail,active,false);
     if(action==V_WIFI_POWER_UNCHANGED)return;
     network_effect=true;esp_wifi_set_ps(action==V_WIFI_POWER_AWAKE?WIFI_PS_NONE:WIFI_PS_MIN_MODEM);network_effect=false;
 }

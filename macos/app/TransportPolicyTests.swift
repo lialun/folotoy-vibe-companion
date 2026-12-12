@@ -3,6 +3,13 @@ import Foundation
 enum TransportPolicyTests {
     static func run(_ check:(Bool,String)->Void) {
         let t=Date(timeIntervalSince1970:1000)
+        func heartbeat(_ wifi:Double,_ ble:Double,blank:Bool=true,busy:Bool=false)->TimeInterval {
+            StandbyHeartbeat.interval(blank:blank,busy:busy,wifi:t.addingTimeInterval(-wifi),
+                                      ble:t.addingTimeInterval(-ble),now:t)
+        }
+        check(heartbeat(0,0)==2 && heartbeat(1,100)==2 && heartbeat(100,1)==2,"dual and single links slow only while blank")
+        check(heartbeat(0,3)==1 && heartbeat(3.2,1)==1 && heartbeat(4,100)==1,"missing replies accelerate probes before either watchdog")
+        check(heartbeat(0,0,blank:false)==1 && heartbeat(0,0,busy:true)==1 && heartbeat(-1,0)==1,"legacy, media and clock rollback stay responsive")
         var policy=TransportPolicy()
         func decide(_ current:ConnectionTransport,_ wifi:TimeInterval,_ ble:TimeInterval,_ at:TimeInterval,
                     _ voice:TimeInterval?=nil,_ audio:TimeInterval=0)->TransportPolicy.Change? {

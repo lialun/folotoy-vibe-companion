@@ -69,15 +69,15 @@ int vibe_portal_wait(int data_socket,int dns_socket,unsigned timeout_ms) {
     return (FD_ISSET(data_socket,&readable)?VIBE_PORTAL_DATA_READY:0) |
         (dns_socket>=0 && FD_ISSET(dns_socket,&readable)?VIBE_PORTAL_DNS_READY:0);
 }
-unsigned vibe_portal_dns_poll(int dns_socket) {
-    if (dns_socket<0) return 0;
-    static uint8_t query[513],reply[512];
+unsigned vibe_portal_dns_poll(int dns_socket,uint8_t *scratch,size_t capacity) {
+    if (dns_socket<0 || !scratch || capacity<VIBE_PORTAL_DNS_SCRATCH) return 0;
+    uint8_t *query=scratch,*reply=scratch+513;
     unsigned received=0;
     for (;received<VIBE_PORTAL_DNS_BATCH;received++) {
         struct sockaddr_in from;socklen_t from_len=sizeof(from);
-        int n=recvfrom(dns_socket,query,sizeof(query),MSG_DONTWAIT,(struct sockaddr *)&from,&from_len);
+        int n=recvfrom(dns_socket,query,513,MSG_DONTWAIT,(struct sockaddr *)&from,&from_len);
         if (n<0) break;
-        size_t count=vibe_portal_dns_reply(query,(size_t)n,reply,sizeof(reply));
+        size_t count=vibe_portal_dns_reply(query,(size_t)n,reply,512);
         if (count) sendto(dns_socket,reply,count,MSG_DONTWAIT,(struct sockaddr *)&from,from_len);
     }
     return received;

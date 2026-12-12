@@ -5,7 +5,9 @@ struct AgentSettingsView:View {
     let preview:Bool
     @State private var customSheet=false
     @State private var customCopied=false
+    @State private var scope=AgentBridge.Scope.both
     @State private var preparingCustom=false
+    @State private var receiverReady=false
     var body:some View {
         VStack(alignment:.leading,spacing:18) {
             HStack {
@@ -93,10 +95,16 @@ struct AgentSettingsView:View {
             Button {
                 guard !preparingCustom else{return};preparingCustom=true
                 DispatchQueue.global(qos:.utility).async {
-                    let result=Result {try AgentInstaller.prepareHelper()}
+                    let result=Result { () -> Bool in
+                        try AgentInstaller.prepareCustomHelper()
+                        return AgentReceiver.request() == .ready
+                    }
                     DispatchQueue.main.async {
                         preparingCustom=false
-                        switch result {case .success:customCopied=false;customSheet=true;case .failure(let error):center.message=error.localizedDescription}
+                        switch result {
+                        case .success(let ready):receiverReady=ready;customCopied=false;customSheet=true
+                        case .failure(let error):center.message=error.localizedDescription
+                        }
                     }
                 }
             } label: {
@@ -121,13 +129,33 @@ struct AgentSettingsView:View {
             }
         }.sheet(isPresented:$customSheet) {
             VStack(alignment:.leading,spacing:16) {
-                Text("接入自己的 Agent").font(.system(size:20,weight:.semibold))
-                Text("复制下方提示词，交给你的 Agent 接入或升级额度自动刷新；已有适配器也需更新。").font(.system(size:13)).foregroundStyle(.secondary)
-                ScrollView {Text(AgentBridge.prompt).font(.system(size:12)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).padding(16)}
-                    .frame(height:390).background(Color.black.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
-                HStack {Spacer();Button("关闭") {customSheet=false};Button(customCopied ? "已复制" : "复制提示词") {
-                    NSPasteboard.general.clearContents();customCopied=NSPasteboard.general.setString(AgentBridge.prompt,forType:.string)
-                }.buttonStyle(.borderedProminent)}
+                HStack {
+                    Text("接入自己的 Agent").font(.system(size:20,weight:.semibold))
+                    Spacer()
+                    if receiverReady {
+                        Label("本机接收器已响应",systemImage:"checkmark.circle").foregroundStyle(.secondary)
+                    } else {
+                        Label("本机接收器未就绪，请重启伴侣并重新打开",systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                }
+                Picker("接入内容",selection:$scope) {
+                    ForEach(AgentBridge.Scope.allCases,id:\.self) { option in Text(option.rawValue).tag(option) }
+                }.pickerStyle(.segmented).onChange(of:scope) { _ in customCopied=false }
+                Text("将提示词交给能在这台 Mac 上执行命令的编程 Agent，并说明要接入的产品和版本。")
+                    .font(.system(size:13)).foregroundStyle(.secondary)
+                ScrollView {Text(AgentBridge.prompt(for:scope)).font(.system(size:12)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled).padding(16)}
+                    .id(scope).frame(height:390).background(Color.black.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
+                HStack {
+                    Button("查看接入文件") {
+                        NSWorkspace.shared.activateFileViewerSelecting([AgentInstaller.helper.deletingLastPathComponent().appendingPathComponent(AgentInstaller.clientDirectory)])
+                    }
+                    Spacer()
+                    Button("关闭") {customSheet=false}
+                    Button(customCopied ? "已复制" : "复制提示词") {
+                        NSPasteboard.general.clearContents()
+                        customCopied=NSPasteboard.general.setString(AgentBridge.prompt(for:scope),forType:.string)
+                    }.buttonStyle(.borderedProminent)
+                }
             }.padding(28).frame(width:760).background(Palette.surface).foregroundStyle(Palette.text).tint(Palette.accent).preferredColorScheme(.dark)
         }.sheet(item:$center.installationNotice) { notice in
             VStack(alignment:.leading,spacing:20) {

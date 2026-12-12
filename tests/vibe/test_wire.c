@@ -27,6 +27,14 @@ int main(int argc,char **argv) {
     assert(!memcmp(datagram+3,encoded,sizeof(encoded)));
     assert(!vibe_voice_datagram(1,body,sizeof(body),datagram,806));
     assert(!vibe_voice_datagram(4,body,sizeof(body),datagram,sizeof(datagram)));
+    /* One network scratch with a leading byte reserved by the sender. */
+    for (unsigned type=1;type<=6;type+=5) {
+        uint8_t in_place[VIBE_VOICE_BODY+1];
+        memcpy(in_place+1,body,sizeof(body));
+        size_t n=vibe_voice_datagram(type,body,sizeof(body),datagram,sizeof(datagram));
+        assert(vibe_voice_datagram(type,in_place+1,sizeof(body),in_place,sizeof(in_place))==n);
+        assert(!memcmp(in_place,datagram,n));
+    }
     if (argc>1) {
         FILE *f=fopen(argv[1],"wb"); assert(f);
         assert(fwrite(encoded,1,804,f)==804);

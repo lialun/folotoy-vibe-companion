@@ -13,6 +13,12 @@ typedef enum { V_CLOCK_NONE,V_CLOCK_START,V_CLOCK_STOP } vibe_clock_action_t;
 static inline bool vibe_clock_valid(int64_t epoch) {
     return epoch>=1700000000LL && epoch<=4102444800LL;
 }
+/* The Mac timestamp has whole-second precision. Do not repeatedly rewind
+ * the clock to the beginning of an already matching second. */
+static inline bool vibe_clock_adjust_needed(int64_t local,int64_t peer) {
+    return vibe_clock_valid(peer) &&
+        (!vibe_clock_valid(local) || peer>local+1 || peer<local-1);
+}
 static inline void vibe_clock_failed(vibe_clock_sync_t *s,uint64_t now) {
     static const unsigned delays[]={5000,60000,300000,900000};
     if (s->failures<4) ++s->failures;

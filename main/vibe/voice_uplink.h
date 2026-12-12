@@ -30,7 +30,8 @@ vibe_voice_counters_t vibe_voice_counters(void);
 esp_err_t vibe_voice_uplink_init(vibe_voice_uplink_ports_t ports);
 /* Maintenance and activity cleanup always run. Start-before-audio ordering
  * may suppress media submission without retaining a stale power assertion. */
-void vibe_voice_uplink_service(bool may_transmit);
+/* Scratch belongs to the network worker, never to the capture ring. */
+void vibe_voice_uplink_service(bool may_transmit,uint8_t body[VIBE_VOICE_BODY]);
 /* Only an acknowledged receiver can safely accept audio ahead of queued
  * control. Older peers require start-before-audio ordering. */
 bool vibe_voice_uplink_can_overtake_control(void);

@@ -347,7 +347,29 @@ static void onboarding(void) {
         assert(m.page==V_HOME); /* Choosing BLE resumes an already-connected computer. */
     }
 }
+static void alert_screen_deadline(void) {
+    vibe_model_t m;vibe_model_init(&m,0);
+    vibe_model_tick(&m,15000);assert(!m.screen_on);
+    m.alert_visible=true;vibe_model_tick(&m,20000);
+    assert(m.screen_on && m.last_activity_ms==0 && vibe_model_wait_ms(&m,20000)==200);
+    vibe_model_tick(&m,24999);assert(m.screen_on);
+    m.alert_visible=false;vibe_model_tick(&m,25000);
+    assert(!m.screen_on && vibe_model_wait_ms(&m,25000)==30000);
+    /* A press during the notice still fires immediately and gets a full timeout. */
+    m.alert_visible=true;vibe_model_tick(&m,30000);
+    m.alert_visible=false;m.enter_ready=true;
+    assert(tap(&m,V_DOWN,31000)==V_ENTER);
+    vibe_model_tick(&m,35000);assert(m.screen_on);
+    m.alert_visible=true;vibe_model_tick(&m,36000);
+    m.alert_visible=false;vibe_model_tick(&m,41000);assert(m.screen_on);
+    vibe_model_tick(&m,46050);assert(!m.screen_on);
+    /* An alarm expiring behind an alert has an independent visible interval. */
+    m.alert_visible=true;m.timer=V_TIMER_RUNNING;m.deadline_ms=50000;
+    assert(vibe_model_tick(&m,50000)&V_ALARM);
+    m.alert_visible=false;vibe_model_tick(&m,51000);assert(m.screen_on);
+}
 int main(void) {
+    alert_screen_deadline();
     vibe_model_t idle;vibe_model_init(&idle,0);
     assert(vibe_model_wait_ms(&idle,100)==200);
     idle.screen_on=false;assert(vibe_model_wait_ms(&idle,100)==30000);

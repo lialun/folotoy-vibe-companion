@@ -10,7 +10,7 @@
 - Claude Code：集成包装官方状态栏命令，在使用期间转发 `rate_limits`，保留原命令输出。重复重绘沿用原观察标识和采集时间，桌面端重启后也不会续期。只转发规范化数值，不转发原始状态栏载荷。已有集成可点“更新集成”；移除时仅在状态栏仍由我们包装的情况下恢复原配置对象。
 - OpenCode Go：已安装的插件解析 Agent 当前选中的 OpenCode 连接，读取官方 Go 额度接口，分别保留五小时、每周、每月的剩余比例和重置时间。凭据不离开 Agent 进程，也不发送给桥接器。
 - DeepSeek Harness：原生 Cordis 插件在已登录时查询宿主 `deepseekAccount` 余额服务；未登录时仅解析宿主的 `DEEPSEEK_API_KEY` 引用，对固定官方 `https://api.deepseek.com/user/balance` 发起只读 GET，禁止重定向。插件加载立即查询，此后 DSH 运行期间每五分钟刷新，不要求对话。充值和赠送钱包仅在同币种内汇总，人民币、美元分别展示，通过十进制定点运算保留到分，不估算订阅百分比。负数、超范围或非法金额不展示。凭据留在 DSH，不扫描凭据文件或浏览器 Cookie，查询中账号或密钥改变则丢弃结果。[官方余额协议](https://api-docs.deepseek.com/api/get-user-balance/)和[DSH 账户服务](https://deepseek-harness.github.io/deepseek-harness/en/reference/subsystems/credentials)。
-- 自定义 Agent：点击“接入自己的 Agent”准备 helper，复制同时包含提醒和额度的接入提示词。[本机回调协议](agents-custom.zh_CN.md)。
+- 自定义 Agent：点击“接入自己的 Agent”准备 helper，按需复制提醒、额度或两者的接入提示词。[本机回调协议](agents-custom.zh_CN.md)。
 - Antigravity：伴侣查询正在运行的 IDE 和已登录的独立 CLI。账号核对一致时，合并为一张额度卡片。[Antigravity 接入说明](agents.zh_CN.md#antigravity-额度)。
 - 其他提醒集成继续可用。没有验证一键接入路径和真实剩余额度的来源暂不启用，本机 Token 数量不替代额度。
 
@@ -19,7 +19,7 @@
 ## 自动刷新与频率
 
 Passport 认证连接或重连时，伴侣补送有效额度，并请求所有可主动查询的来源采集新数据。
-Codex 和 Antigravity 由伴侣查询，OpenCode Go、DeepSeek Harness 和 v3 自定义适配器
+Codex 和 Antigravity 由伴侣查询，OpenCode Go、DeepSeek Harness 和 支持主动采集的自定义适配器
 响应本机刷新信号。被动来源在宿主提供数据时更新，补送缓存保留原到期时间。
 
 Antigravity 在伴侣启动时查询，成功后每五分钟更新一次，复用 IDE 和 CLI 当前的登录状态。
@@ -30,7 +30,7 @@ OpenCode Go 插件加载时立即查询，此后只要 Agent 服务仍运行，�
 
 查询失败后退避十、二十分钟；OpenCode Go 和 DeepSeek API Key 采集还会遵循更长的服务端 Retry-After。查询不会发起模型请求。Claude 仍是被动来源：在实际使用时接收官方状态栏新观察，合并为五分钟发送节奏，并保留原采集时间。没有验证独立额度接口前，不能承诺安装后无人值守查询。其他内置提醒集成也不会因安装 Hook 而自动获得额度查询能力。
 
-“接入自己的 Agent”v3 提示词要求在供应商已有常驻插件或服务中，首次立即查询，此后独立每五分钟采集，并实现单请求、超时、退避、睡眠恢复和卸载清理。已有自定义适配器需应用新版提示词升级；更新伴侣不会重写第三方适配器，也不会代其创建系统后台服务。helper 只接收元数据，不承担供应商查询或定时调度。
+有可靠只读查询和常驻环境时，“接入自己的 Agent”v5 提示词要求在供应商已有常驻插件或服务中，首次立即查询，此后独立每五分钟采集，并实现单请求、超时、退避、睡眠恢复和卸载清理。原有 schema 1 回调继续可用。升级采集逻辑时可应用新版提示词。更新伴侣不会重写第三方适配器或创建系统后台服务。helper 只接收元数据，不承担供应商查询或定时调度。
 
 ## 有效期与归属
 

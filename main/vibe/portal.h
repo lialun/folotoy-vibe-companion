@@ -16,5 +16,6 @@ size_t vibe_portal_dns_reply(const uint8_t *query,size_t length,uint8_t *reply,s
 enum { VIBE_PORTAL_DATA_READY=1,VIBE_PORTAL_DNS_READY=2,VIBE_PORTAL_DNS_BATCH=8 };
 /* Wait on both sockets so phone DNS probes do not wait for control traffic. */
 int vibe_portal_wait(int data_socket,int dns_socket,unsigned timeout_ms);
-/* Network-task-only, bounded drain; buffers are reused across calls. */
-unsigned vibe_portal_dns_poll(int dns_socket);
+/* The network task lends its packet buffer before the next UDP receive. */
+#define VIBE_PORTAL_DNS_SCRATCH (513u+512u)
+unsigned vibe_portal_dns_poll(int dns_socket,uint8_t *scratch,size_t capacity);

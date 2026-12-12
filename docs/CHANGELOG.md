@@ -12,6 +12,13 @@
 
 ## Unreleased
 
+## v1.1.0 - 2026-12-12
+
+- **Stay connected with the screen off.** Idle devices keep active Wi-Fi and Bluetooth connections while reducing repeated messages and unnecessary retries. A new task alert wakes the screen. It goes back to sleep when the alert clears.
+- **More room for voice and radio.** Recording and radio playback reuse memory at different times. Station lists take up only the space they need, and network setup and transfers use less temporary memory.
+- **Connect your own agent on your terms.** Choose alerts, quotas or both in the Mac app. Check connectivity and data formats without triggering a notification on your desk.
+- Update the device firmware and Mac app together to 1.1.0.
+
 ## v1.0.7 - 2026-12-12
 
 - Suppress false Codex approval alerts for automatic review and subagent requests, including when several conversations are active.

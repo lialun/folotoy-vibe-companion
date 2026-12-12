@@ -23,6 +23,8 @@
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_wifi.h"
+#include "esp_vfs_eventfd.h"
+#include <unistd.h>
 #include "lwip/sockets.h"
 #include "nvs.h"
 #include "mbedtls/sha256.h"
@@ -34,11 +36,25 @@
 
 static const char *TAG="vibe_net";
 static void connection_changed(void);
-static void hello_to(const struct sockaddr_in *target,bool via_ble,bool authorized,bool auth_checked,bool trusted);
+static bool hello_to(const struct sockaddr_in *target,bool via_ble,bool authorized,bool auth_checked,bool trusted);
 static int udp=-1;
+/* Single network-worker scratch. DNS completes before recvfrom, and
+ * process_packet consumes or copies the received bytes before the first
+ * service_voice/send_outbound. All sends consume bytes synchronously.
+ * Never lend this to NimBLE callbacks, HTTP workers or the audio task. */
+static uint8_t net_packet[VIBE_JSON_MAX+2];
+_Static_assert(sizeof(net_packet)>=VIBE_PORTAL_DNS_SCRATCH,"DNS scratch");
+_Static_assert(sizeof(net_packet)>=VIBE_VOICE_BODY+1,"Voice scratch");
 /* Immutable after network initialization; only short loopback notifications use
  * this socket. Never write the worker's business socket from another task. */
 static int wake_udp=-1;
+/* Permanent counter shared by the host and the network worker. No lwIP or
+ * application locks from BLE callbacks. Only idle waits use select. */
+static int idle_fd=-1;
+static atomic_bool idle_waiting;
+static bool standby,wifi_online,capture_requested;
+static uint64_t retry_power_at,standby_wifi_seen;
+static vibe_wifi_power_action_t failed_power;
 static SemaphoreHandle_t wake_mutex;
 static int dns_socket=-1;
 static struct sockaddr_in peer;
@@ -76,7 +92,8 @@ static bool profiles_persist(const void *blob,size_t size,void *context) {
     bool ok=nvs_set_blob(n,"config",blob,size)==ESP_OK && nvs_commit(n)==ESP_OK;
     nvs_close(n);return ok;
 }
-static void profiles_load(void) {
+/* Keep migration buffers out of the call chain into the Wi-Fi driver. */
+static __attribute__((noinline)) void profiles_load(void) {
     nvs_handle_t n;if (nvs_open("vibe_wifi",NVS_READONLY,&n)!=ESP_OK) return;
     uint8_t blob[VIBE_WIFI_BLOB_MAX];size_t size=sizeof(blob);
     bool loaded=nvs_get_blob(n,"config",blob,&size)==ESP_OK && vibe_wifi_profiles_decode(&networks,blob,size);
@@ -110,6 +127,8 @@ static bool connect_network(const vibe_wifi_credential_t *entry) {
     /* A single association timeout must not immediately select a much weaker
      * AP with the same SSID. Keep retries bounded before trying the next AP. */
     config.sta.failure_retry_cnt=2;
+    /* Set at association, used only in MAX_MODEM. No reassociation on blank. */
+    config.sta.listen_interval=3;
     memcpy(config.sta.ssid,entry->ssid,strlen(entry->ssid));
     memcpy(config.sta.password,entry->password,strlen(entry->password));
     // Publish the new target before disconnect queues events for the old SSID.
@@ -129,7 +148,11 @@ static void remember_connected(void) {
     }
     xSemaphoreGive(profiles_mutex);
 }
+static bool signal_idle_receiver(void);
 void vibe_network_wake(void) {
+    /* During a long sleep, signal the same counter as BLE ingress. Keep
+     * loopback for short recvfrom waits, and whenever signalling fails. */
+    if (signal_idle_receiver()) return;
     if (wake_udp>=0 && wake_mutex && xSemaphoreTake(wake_mutex,0)==pdTRUE) {
         struct sockaddr_in wake={.sin_family=AF_INET,.sin_port=htons(VIBE_PORT),.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
         const char byte=0;sendto(wake_udp,&byte,1,MSG_DONTWAIT,(struct sockaddr *)&wake,sizeof(wake));
@@ -181,7 +204,7 @@ void vibe_send_json_owned(const char *s,uint32_t owner,vibe_delivery_t delivery)
 }
 static int send_packet(unsigned char type,const void *bytes,size_t n,uint32_t expected_owner) {
     if (udp<0 || n>VIBE_JSON_MAX) return -1;
-    static unsigned char packet[VIBE_JSON_MAX+1];
+    uint8_t *packet=net_packet;
     xSemaphoreTake(peer_mutex,portMAX_DELAY);
     if (expected_owner && (expected_owner!=owner_generation || release_after_send)) {
         xSemaphoreGive(peer_mutex);return -1;
@@ -194,7 +217,7 @@ static int send_packet(unsigned char type,const void *bytes,size_t n,uint32_t ex
     int result=-1;
     if (!use_wifi && has_ble) result=vibe_ble_send_to(ntohs(bluetooth.sin_port)-1,type,bytes,n);
     else if (destination.sin_addr.s_addr) {
-        packet[0]=type;memcpy(packet+1,bytes,n);
+        packet[0]=type;if (n) memcpy(packet+1,bytes,n);
         result=sendto(udp,packet,n+1,MSG_DONTWAIT,(struct sockaddr *)&destination,sizeof(destination))==(int)n+1?0:-1;
     }
     if (!result) {
@@ -242,8 +265,8 @@ static vibe_voice_submission_t voice_transport_send(vibe_voice_mode_t mode,const
         vibe_peer_use_wifi(vibe_now(),wifi_seen,0,peer.sin_addr.s_addr && peer.sin_port,false,false):ble_owner);
     xSemaphoreGive(peer_mutex);
     if (!available) return V_VOICE_NOT_SUBMITTED;
-    uint8_t packet[VIBE_VOICE_BODY+1];
-    size_t size=vibe_voice_datagram(type,bytes,length,packet,sizeof(packet));
+    uint8_t *packet=net_packet;
+    size_t size=vibe_voice_datagram(type,bytes,length,packet,sizeof(net_packet));
     if (!size) return V_VOICE_NOT_SUBMITTED;
     if (leg==1) {
         int result=mode==V_VOICE_STREAM ?
@@ -267,7 +290,7 @@ static void send_json_both(const char *json,uint32_t expected_owner) {
     wifi=peer;ble=ble_peer;has_ble=ble_owner;xSemaphoreGive(peer_mutex);
     if (has_ble) (void)vibe_ble_send_to(ntohs(ble.sin_port)-1,2,json,n);
     if (wifi.sin_addr.s_addr && udp>=0) {
-        uint8_t packet[VIBE_JSON_MAX+1];packet[0]=2;memcpy(packet+1,json,n);
+        uint8_t *packet=net_packet;packet[0]=2;memcpy(packet+1,json,n);
         (void)sendto(udp,packet,n+1,MSG_DONTWAIT,(struct sockaddr *)&wifi,sizeof(wifi));
     }
 }
@@ -278,18 +301,74 @@ void vibe_network_radio_activity(bool active) {
         vibe_network_wake();
     }
 }
+#if CONFIG_ESP_COEX_POWER_MANAGEMENT
+static vibe_coex_power_t coex_power;
+static vibe_dual_idle_t dual_idle;
+static void apply_coex_power(uint64_t now,bool standby_requested,bool dual_fresh) {
+    if (!wifi_started) {coex_power=(vibe_coex_power_t){0};return;}
+    bool target=vibe_coex_target(&coex_power,now,standby_requested,dual_fresh);
+    if (!vibe_coex_due(&coex_power,now,target)) return;
+    esp_err_t result=esp_wifi_coex_pwr_configure(target);
+    vibe_coex_result(&coex_power,now,target,result==ESP_OK);
+    if (result==ESP_OK) ESP_LOGI(TAG,"Coexistence power saving: %s",target?"on":"off");
+    else ESP_LOGW(TAG,"Coexistence power request %d failed: %s",target,esp_err_to_name(result));
+}
+#endif
 static void apply_wifi_power(void) {
     bool radio=atomic_load_explicit(&radio_streaming,memory_order_relaxed);
     /* One owner combines radio and the complete voice tail. An audio worker
      * finishing capture must not downgrade BLE while repairs are still live. */
     xSemaphoreTake(peer_mutex,portMAX_DELAY);
     uint16_t handle=ble_owner?(uint16_t)(ntohs(ble_peer.sin_port)-1):UINT16_MAX;
+    uint64_t seen=wifi_seen;
+#if CONFIG_ESP_COEX_POWER_MANAGEMENT
+    uint64_t bluetooth=ble_owner?ble_seen:0;
+    uint32_t generation=owner_generation;
+#endif
     xSemaphoreGive(peer_mutex);
-    vibe_ble_streaming(voice_streaming || radio,handle);
-    vibe_wifi_power_action_t action=vibe_wifi_power_next(&wifi_power,wifi_started,ap_started,voice_streaming,radio);
-    if (action==V_WIFI_POWER_UNCHANGED) return;
-    esp_err_t result=esp_wifi_set_ps(action==V_WIFI_POWER_AWAKE?WIFI_PS_NONE:WIFI_PS_MIN_MODEM);
-    if (result!=ESP_OK) ESP_LOGW(TAG,"Wi-Fi power transition failed: %s",esp_err_to_name(result));
+    bool voice=capture_requested || voice_streaming;
+    bool quiet=standby && !radio && !voice;
+    standby_wifi_seen=quiet && wifi_online ? seen : 0;
+    bool long_dual=false;
+    uint64_t now=vibe_now();
+    vibe_wifi_power_t next=wifi_power;
+    vibe_wifi_power_action_t action=vibe_wifi_power_next(&next,wifi_started,ap_started,voice,radio,
+        vibe_wifi_standby(quiet,wifi_online,now,seen));
+#if CONFIG_ESP_COEX_POWER_MANAGEMENT
+    bool dual_fresh=vibe_wifi_standby(true,wifi_online,now,seen) &&
+                    vibe_wifi_standby(true,handle!=UINT16_MAX,now,bluetooth);
+    bool want_coex=next.mode==V_WIFI_POWER_STANDBY && dual_fresh;
+    /* Restore normal arbitration before realtime Wi-Fi. Never gate media
+     * or provisioning on an optional power-management call. */
+    if (!want_coex) apply_coex_power(now,false,dual_fresh);
+    long_dual=vibe_dual_idle_ready(&dual_idle,want_coex && coex_power.known && coex_power.enabled,
+                                   now,generation,handle);
+#endif
+    vibe_ble_link_mode(voice || radio,handle,quiet,long_dual);
+    if (action==V_WIFI_POWER_UNCHANGED) {
+        wifi_power=next;failed_power=V_WIFI_POWER_UNCHANGED;
+    } else if (action!=failed_power || now>=retry_power_at) {
+        wifi_ps_type_t requested=action==V_WIFI_POWER_AWAKE?WIFI_PS_NONE:
+            action==V_WIFI_POWER_STANDBY?WIFI_PS_MAX_MODEM:WIFI_PS_MIN_MODEM;
+        esp_err_t result=esp_wifi_set_ps(requested);
+        wifi_ps_type_t actual=WIFI_PS_NONE;
+        if (result==ESP_OK) result=esp_wifi_get_ps(&actual);
+        if (result==ESP_OK && actual==requested) {
+            wifi_power=next;failed_power=V_WIFI_POWER_UNCHANGED;
+        } else {
+            /* The write may have succeeded despite a failed readback. */
+            wifi_power.mode=V_WIFI_POWER_UNCHANGED;
+            failed_power=action;retry_power_at=now+2000;
+            ESP_LOGW(TAG,"Wi-Fi power transition failed: %s requested=%d actual=%d",
+                     esp_err_to_name(result),requested,actual);
+        }
+    }
+#if CONFIG_ESP_COEX_POWER_MANAGEMENT
+    if (want_coex && wifi_power.mode==V_WIFI_POWER_STANDBY) {
+        apply_coex_power(now,true,true);
+        if (coex_power.enabled && bluetooth<standby_wifi_seen) standby_wifi_seen=bluetooth;
+    }
+#endif
 }
 static void voice_activity(bool active) {
     voice_streaming=active;
@@ -301,7 +380,7 @@ static void service_voice(void) {
     /* A ready acknowledgement proves start reached the receiver. Old peers
      * have no acknowledgement: retain their control-before-audio ordering. */
     bool may_transmit=vibe_voice_uplink_can_overtake_control() || !uxQueueMessagesWaiting(tx_queue);
-    vibe_voice_uplink_service(may_transmit);
+    vibe_voice_uplink_service(may_transmit,net_packet+1);
 }
 
 /* The sole network sender yields to voice between control submissions. Bound
@@ -358,7 +437,7 @@ static void wifi_event(void *arg,esp_event_base_t base,int32_t id,void *data) {
         v_status.wifi=true;
         snprintf(v_status.ip,sizeof(v_status.ip),IPSTR,IP2STR(&ip->ip_info.ip));
         xSemaphoreGive(v_mutex);
-        connection_changed();
+        connection_changed();vibe_network_wake();
     } else if (base==WIFI_EVENT && (id==WIFI_EVENT_STA_DISCONNECTED || id==WIFI_EVENT_STA_STOP)) {
         const wifi_event_sta_disconnected_t *reason=id==WIFI_EVENT_STA_DISCONNECTED?data:NULL;
         wifi_ap_record_t linked;
@@ -563,6 +642,8 @@ static void portal_dns_start(void) {
 }
 static void network_ble_disconnected(uint16_t handle);
 static esp_err_t setup_pause_ble(void) {
+    standby=false;
+    apply_wifi_power();
     esp_err_t result=vibe_ble_pause();if (result!=ESP_OK) return result;
     /* The host has joined, so every queued BLE item belongs to the stopped
      * transport. Drain before handles can be reused on resume. */
@@ -576,10 +657,11 @@ static esp_err_t setup_pause_ble(void) {
 }
 #include "setup_lifecycle.inc"
 typedef struct {
-    bool paired,wifi,busy;
+    bool paired,wifi,busy,ble_peer,switching,audio_busy,signal_valid;
     uint32_t owner;
     uint32_t revision;
     unsigned heartbeat;
+    bool standby;
     uint64_t seen;
     char device[18],ip[16];
 } link_snapshot_t;
@@ -588,13 +670,16 @@ static link_snapshot_t link_snapshot(void) {
     xSemaphoreTake(v_mutex,portMAX_DELAY);
     s.paired=v_computers.count>0 || v_legacy_computer;s.wifi=v_status.wifi;s.revision=v_status.settings_revision;
     xSemaphoreTake(peer_mutex,portMAX_DELAY);s.owner=owner_generation;xSemaphoreGive(peer_mutex);
+    s.ble_peer=v_status.ble_peer;s.switching=v_status.switching;
+    s.audio_busy=v_status.audio_busy;s.signal_valid=v_status.signal.valid;
+    s.standby=!v_model.screen_on && !v_model.recording && !v_status.audio_busy &&
+        !v_status.switching && !v_status.provisioning && !voice_streaming && !radio_streaming;
     s.heartbeat=v_status.heartbeat_ms;s.seen=v_status.peer_seen_ms;
     s.busy=s.seen && vibe_now()-s.seen<vibe_peer_timeout(s.heartbeat);
     strlcpy(s.device,v_status.device_id,sizeof(s.device));strlcpy(s.ip,v_status.ip,sizeof(s.ip));
     xSemaphoreGive(v_mutex);return s;
 }
-int vibe_discovery_json(char *buffer,size_t capacity,bool authorized,bool auth_checked,bool trusted) {
-    link_snapshot_t s=link_snapshot();
+static int format_discovery(char *buffer,size_t capacity,bool authorized,bool auth_checked,bool trusted,link_snapshot_t s) {
     /* Public BLE characteristic values must fit ATT's 512-byte value limit.
      * Capabilities and handover generations travel in addressed replies. */
     if (!auth_checked) {
@@ -602,23 +687,31 @@ int vibe_discovery_json(char *buffer,size_t capacity,bool authorized,bool auth_c
             s.device,s.paired?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,s.wifi?"true":"false",s.wifi?s.ip:"");
         return n>0 && (size_t)n<capacity?n:0;
     }
-    int n=snprintf(buffer,capacity,"{\"event\":\"device.hello\",\"proto\":2,\"device\":\"%s\",\"paired\":%s,\"authorized\":%s,\"trusted\":%s,\"authChecked\":%s,\"busy\":%s,\"boot\":%lu,\"uptimeMs\":%llu,\"settingsRevision\":%lu,\"clientPort\":true,\"statusBeacon\":true,\"agentNotify\":1,\"agentMulti\":1,\"computers\":1,\"agentQuota\":1,\"idleHeartbeat\":30,\"powerDiagnostics\":1,\"selection\":true,\"connectionApproval\":1,\"computerSwitch\":1,\"owner\":%lu,\"dualLink\":true,\"voiceV2\":1,\"inputCommands\":1,\"radioPCM\":1,\"radioFormats\":2,\"weatherCache\":1,\"wifi\":%s,\"ip\":\"%s\",\"ble\":true}",s.device,s.paired?"true":"false",authorized?"true":"false",trusted?"true":"false",auth_checked?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,(unsigned long long)vibe_now(),(unsigned long)s.revision,(unsigned long)s.owner,s.wifi?"true":"false",s.wifi?s.ip:"");
+    int n=snprintf(buffer,capacity,"{\"event\":\"device.hello\",\"proto\":2,\"device\":\"%s\",\"paired\":%s,\"authorized\":%s,\"trusted\":%s,\"authChecked\":%s,\"busy\":%s,\"boot\":%lu,\"uptimeMs\":%llu,\"settingsRevision\":%lu,\"clientPort\":true,\"statusBeacon\":true,\"agentNotify\":1,\"agentMulti\":1,\"computers\":1,\"agentQuota\":1,\"idleHeartbeat\":30,\"standby\":%d,\"powerDiagnostics\":1,\"selection\":true,\"connectionApproval\":1,\"computerSwitch\":1,\"owner\":%lu,\"dualLink\":true,\"voiceV2\":1,\"inputCommands\":1,\"radioPCM\":1,\"radioFormats\":2,\"weatherCache\":1,\"wifi\":%s,\"ip\":\"%s\",\"ble\":true}",s.device,s.paired?"true":"false",authorized?"true":"false",trusted?"true":"false",auth_checked?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,(unsigned long long)vibe_now(),(unsigned long)s.revision,authorized && s.standby,(unsigned long)s.owner,s.wifi?"true":"false",s.wifi?s.ip:"");
     return n>0 && (size_t)n<capacity ? n : 0;
 }
-static void hello_to(const struct sockaddr_in *target,bool via_ble,bool authorized,bool auth_checked,bool trusted) {
+int vibe_discovery_json(char *buffer,size_t capacity,bool authorized,bool auth_checked,bool trusted) {
+    return format_discovery(buffer,capacity,authorized,auth_checked,trusted,link_snapshot());
+}
+static bool hello_to(const struct sockaddr_in *target,bool via_ble,bool authorized,bool auth_checked,bool trusted) {
     char line[VIBE_DISCOVERY_MAX];int n=vibe_discovery_json(line+1,sizeof(line)-1,authorized,auth_checked,trusted);line[0]=2;
-    if (!n) return;
-    if (via_ble) (void)vibe_ble_send_to(ntohs(target->sin_port)-1,2,line+1,n);
-    else if (target && target->sin_port) sendto(udp,line,n+1,MSG_DONTWAIT,(const struct sockaddr *)target,sizeof(*target));
+    if (!n || !target || !target->sin_port) return false;
+    if (via_ble) return vibe_ble_send_to(ntohs(target->sin_port)-1,2,line+1,n)==0;
+    return sendto(udp,line,n+1,MSG_DONTWAIT,(const struct sockaddr *)target,sizeof(*target))==n+1;
 }
 #include "link_receive.inc"
-void vibe_receive_ble(uint16_t handle,uint32_t generation,const void *packet,size_t n) {
-    (void)vibe_ble_ingress_post(ble_rx_queue,handle,generation,packet,n);
+static bool signal_idle_receiver(void) {
+    if (!atomic_load(&idle_waiting)) return false;
+    const uint64_t one=1;
+    return write(idle_fd,&one,sizeof(one))==sizeof(one);
+}
+void vibe_receive_ble(uint16_t handle,uint32_t generation,vibe_ble_ingress_t *packet) {
+    if (vibe_ble_ingress_take(ble_rx_queue,handle,generation,packet)) signal_idle_receiver();
 }
 void vibe_ble_disconnected(uint16_t handle) {
     /* Host callbacks cannot take peer_mutex/v_mutex: sending takes NimBLE's
      * host lock in the opposite direction. Process teardown on the worker. */
-    (void)vibe_ble_ingress_disconnect(ble_rx_queue,handle);
+    if (vibe_ble_ingress_disconnect(ble_rx_queue,handle)) signal_idle_receiver();
 }
 static void network_ble_disconnected(uint16_t handle) {
     xSemaphoreTake(peer_mutex,portMAX_DELAY);
@@ -637,6 +730,37 @@ static void network_ble_disconnected(uint16_t handle) {
     }
 }
 #include "link_release.inc"
+/* Only these fields in the public characteristic can change after boot.
+ * Reformat on change instead of copying UI/forecast data on every packet. */
+static void publish_metadata_if_changed(link_snapshot_t s) {
+    static bool valid,paired,busy,wifi;
+    static char ip[sizeof(s.ip)];
+    if (valid && paired==s.paired && busy==s.busy && wifi==s.wifi && (!wifi || !strcmp(ip,s.ip))) return;
+    char metadata[512];
+    int n=format_discovery(metadata,sizeof(metadata),false,false,false,s);
+    if (n<=0) return;
+    vibe_ble_publish_metadata(metadata,n);
+    paired=s.paired;busy=s.busy;wifi=s.wifi;strlcpy(ip,s.ip,sizeof(ip));valid=true;
+}
+static int idle_receive_wait(unsigned wait_ms) {
+    /* Arm before checking the queue. Work arriving on either side of the
+     * check is visible through the queue or the persistent counter. */
+    atomic_store(&idle_waiting,true);
+    fd_set readable;
+    FD_ZERO(&readable);FD_SET(udp,&readable);FD_SET(idle_fd,&readable);
+    struct timeval timeout={.tv_sec=wait_ms/1000,.tv_usec=(wait_ms%1000)*1000};
+    bool queued=uxQueueMessagesWaiting(ble_rx_queue) || uxQueueMessagesWaiting(tx_queue) ||
+                uxQueueMessagesWaiting(net_commands);
+    int ready=queued?0:
+        select((udp>idle_fd?udp:idle_fd)+1,&readable,NULL,NULL,&timeout);
+    atomic_store(&idle_waiting,false);
+    if (ready<=0) return ready;
+    if (FD_ISSET(idle_fd,&readable)) {
+        uint64_t count;
+        if (read(idle_fd,&count,sizeof(count))!=sizeof(count)) return -1;
+    }
+    return FD_ISSET(udp,&readable)?VIBE_PORTAL_DATA_READY:0;
+}
 static void network_task(void *arg) {
     (void)arg;
     udp=socket(AF_INET,SOCK_DGRAM,IPPROTO_IP);
@@ -694,10 +818,19 @@ static void network_task(void *arg) {
                 if (esp_wifi_sta_get_ap_info(&linked)==ESP_OK) continue;
                 xSemaphoreTake(profiles_mutex,portMAX_DELAY);unsigned count=networks.count;xSemaphoreGive(profiles_mutex);
                 if (auto_connection.pending) vibe_wifi_retry_failed(&auto_connection,now,count);
-                else { vibe_wifi_retry_reset(&auto_connection,now);auto_connection.due=now+1000; }
+                else if (connected_handled) {
+                    vibe_wifi_retry_reset(&auto_connection,now);auto_connection.due=now+1000;
+                    connected_handled=false;
+                }
             }
         }
-        vibe_status_t s; vibe_snapshot(NULL,NULL,&s);
+        link_snapshot_t s=link_snapshot();
+        /* In the absence of a Wi-Fi association, only the authenticated
+         * Bluetooth owner can keep this session fresh. */
+        now=vibe_now();
+        bool quiet_ble=!s.wifi && s.standby && s.ble_peer &&
+            vibe_wifi_standby(true,true,now,s.seen);
+        bool retry_saved=false;
         if (!s.wifi) connected_handled=false;
         if (testing_credentials) {
             if (s.wifi) {
@@ -722,10 +855,11 @@ static void network_task(void *arg) {
         } else if (!ap_started) {
             xSemaphoreTake(profiles_mutex,portMAX_DELAY);unsigned count=networks.count;
             xSemaphoreGive(profiles_mutex);
+            retry_saved=count>0;
             wifi_ap_record_t associated_ap;
             bool associated=auto_connection.pending && esp_wifi_sta_get_ap_info(&associated_ap)==ESP_OK;
             if (vibe_wifi_retry_timeout(&auto_connection,now,associated)) { vibe_wifi_retry_failed(&auto_connection,now,count);esp_wifi_disconnect(); }
-            if (vibe_wifi_retry_due(&auto_connection,now,count)) {
+            if (vibe_wifi_retry_due(&auto_connection,now,count,quiet_ble)) {
                 // Timeout may have advanced the attempt: select after that step.
                 xSemaphoreTake(profiles_mutex,portMAX_DELAY);
                 unsigned index=vibe_wifi_retry_index(networks.count,networks.preferred,auto_connection.attempt);
@@ -744,26 +878,40 @@ static void network_task(void *arg) {
                 strlcpy(v_status.notice,"连接已中断，请重试",sizeof(v_status.notice)); xSemaphoreGive(v_mutex);
             } else if (vibe_portal_close_due(s.wifi,setup_saved_at,now)) finish_ap(true);
         }
-        char metadata[VIBE_DISCOVERY_MAX];int metadata_size=vibe_discovery_json(metadata,sizeof(metadata),false,false,false);
-        if (metadata_size>0) vibe_ble_publish_metadata(metadata,metadata_size);
-        static unsigned char packet[VIBE_JSON_MAX+2]; struct sockaddr_in from; socklen_t len=sizeof(from);
+        publish_metadata_if_changed(s);
+        struct sockaddr_in from; socklen_t len=sizeof(from);
         vibe_model_t power;vibe_snapshot(&power,NULL,NULL);
         unsigned wait_ms=s.switching?20:(s.audio_busy && power.radio_active && power.radio_requested)?20:ap_started?100:power.recording?20:power.screen_on?200:
-            (!s.wifi || testing_credentials || auto_connection.pending)?1000:30000;
-        /* BLE host callbacks only enqueue; a bounded poll avoids calling into
-         * lwIP from inside NimBLE or waiting 30 seconds for the first packet. */
-        if (wait_ms>250) wait_ms=250;
+            (testing_credentials || setup_ble_paused)?1000:5000;
+        if (retry_saved) wait_ms=vibe_wifi_retry_wait(&auto_connection,vibe_now(),quiet_ble,wait_ms);
+        if (quiet_ble) wait_ms=vibe_wifi_idle_wait(wait_ms,vibe_now(),s.seen);
+        standby=!power.screen_on && !power.recording && !s.audio_busy && !s.switching && !ap_started && !testing_credentials;
+        wifi_online=s.wifi;capture_requested=power.recording;
+        apply_wifi_power();
+        wait_ms=vibe_wifi_idle_wait(wait_ms,vibe_now(),standby_wifi_seen);
         wait_ms=vibe_voice_uplink_wait(vibe_clock_wait(&clock_sync,vibe_now(),wait_ms));
-        timeout.tv_usec=(wait_ms%1000)*1000;timeout.tv_sec=wait_ms/1000;
         int ready=VIBE_PORTAL_DATA_READY;
+        bool selected=false;
         if (dns_socket>=0) {
             ready=vibe_portal_wait(udp,dns_socket,wait_ms);
-            if (ready>0 && (ready&VIBE_PORTAL_DNS_READY)) vibe_portal_dns_poll(dns_socket);
-        } else setsockopt(udp,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+            if (ready>0 && (ready&VIBE_PORTAL_DNS_READY)) vibe_portal_dns_poll(dns_socket,net_packet,sizeof(net_packet));
+            selected=true;
+        } else if (wait_ms>250 && standby && idle_fd>=0 && wake_udp>=0) {
+            ready=idle_receive_wait(wait_ms);
+            selected=ready>=0;
+        }
+        if (!selected) {
+            /* Streaming keeps the allocation-free receive path. A failed
+             * select or missing eventfd falls back to the old polling cap. */
+            if (wait_ms>250) wait_ms=250;
+            timeout.tv_usec=(wait_ms%1000)*1000;timeout.tv_sec=wait_ms/1000;
+            setsockopt(udp,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
+            ready=VIBE_PORTAL_DATA_READY;
+        }
         int n=ready>0 && (ready&VIBE_PORTAL_DATA_READY)?
-            recvfrom(udp,packet,sizeof(packet)-1,dns_socket>=0?MSG_DONTWAIT:0,(struct sockaddr *)&from,&len):0;
+            recvfrom(udp,net_packet,sizeof(net_packet)-1,selected?MSG_DONTWAIT:0,(struct sockaddr *)&from,&len):0;
         now=vibe_now(); /* A long blocking receive must not age fresh beacons. */
-        if (n>1) process_packet(packet,n,&from,false);
+        if (n>1) process_packet(net_packet,n,&from,false);
         service_voice();
         vibe_ble_ingress_t *rx;
         for (unsigned received=0;received<4 && xQueueReceive(ble_rx_queue,&rx,0)==pdTRUE;received++) {
@@ -787,8 +935,8 @@ static void network_task(void *arg) {
         xSemaphoreTake(peer_mutex,portMAX_DELAY);
         uint64_t sent=last_sent_ms;bool has_peer=(peer.sin_addr.s_addr && peer.sin_port) || ble_owner;
         xSemaphoreGive(peer_mutex);
-        if ((s.wifi || s.ble_peer) && vibe_peer_heartbeat_due(vibe_now(),sent,s.peer_seen_ms,has_peer,s.heartbeat_ms)) send_packet(4,"",0,0);
-        if (s.wifi && power.screen_on && (!s.signal.valid || now-signal_at>=5000)) {
+        if ((s.wifi || s.ble_peer) && vibe_peer_heartbeat_due(vibe_now(),sent,s.seen,has_peer,s.heartbeat)) send_packet(4,"",0,0);
+        if (s.wifi && power.screen_on && (!s.signal_valid || now-signal_at>=5000)) {
             signal_at=now;
             wifi_ap_record_t ap;
             if (esp_wifi_sta_get_ap_info(&ap)==ESP_OK) {
@@ -819,6 +967,9 @@ esp_err_t vibe_network_init(void) {
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     wake_mutex=xSemaphoreCreateMutex();
     if (wake_mutex) wake_udp=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+    esp_vfs_eventfd_config_t events={.max_fds=1};
+    if (esp_vfs_eventfd_register(&events)==ESP_OK) idle_fd=eventfd(0,0);
+    if (idle_fd<0) ESP_LOGW(TAG,"Idle wake unavailable, retaining bounded BLE polling");
     esp_event_handler_register(WIFI_EVENT,ESP_EVENT_ANY_ID,wifi_event,NULL);
     esp_event_handler_register(IP_EVENT,IP_EVENT_STA_GOT_IP,wifi_event,NULL);
     profiles_load();

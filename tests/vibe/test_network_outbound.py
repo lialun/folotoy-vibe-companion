@@ -36,7 +36,9 @@ int xSemaphoreGive(SemaphoreHandle_t lock) {
 }
 static bool vibe_voice_uplink_can_overtake_control(void) {return receiver_acknowledged;}
 static void apply_wifi_power(void) {assert(!locked);}
-static void vibe_voice_uplink_service(bool may_transmit) {
+static uint8_t net_packet[VIBE_JSON_MAX+2];
+static void vibe_voice_uplink_service(bool may_transmit,uint8_t *scratch) {
+    assert(scratch==net_packet+1);
     assert(!locked);++maintained;
     if(!may_transmit)return;
     if(now-serviced>max_gap)max_gap=now-serviced;
@@ -105,9 +107,10 @@ with tempfile.TemporaryDirectory(prefix='vibe-outbound-') as directory:
 # Exercise the production discovery formatter at the protocol's numeric bounds.
 # The public BLE characteristic must fit ATT; private replies need one type byte
 # plus their terminating NUL in VIBE_DISCOVERY_MAX.
-start=source.index('int vibe_discovery_json(')
-end=source.index('\nstatic void hello_to(',start)
+start=source.index('static int format_discovery(')
+end=source.index('\nstatic bool hello_to(',start)
 formatter=source[start:end]
+metadata=source[source.index('static void publish_metadata_if_changed('):source.index('static int idle_receive_wait(')]
 limit=int(__import__('re').search(r'#define VIBE_DISCOVERY_MAX (\d+)',(ROOT/'main/vibe/vibe.h').read_text()).group(1))
 fixture=r'''
 #include <assert.h>
@@ -115,10 +118,18 @@ fixture=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-typedef struct {bool paired,busy,wifi;char device[13],ip[16];uint32_t revision,owner;} link_snapshot_t;
+typedef struct {bool paired,busy,wifi,standby;char device[13],ip[16];uint32_t revision,owner;} link_snapshot_t;
 static uint32_t boot_nonce=UINT32_MAX;
+static unsigned publications;
+static void vibe_ble_publish_metadata(const char *text,size_t n) {
+    assert(n==strlen(text) && n<512 && !strstr(text,"standby"));++publications;
+}
+#ifdef strlcpy
+#undef strlcpy
+#endif
+#define strlcpy(dst,src,n) snprintf(dst,n,"%s",src)
 static uint64_t vibe_now(void){return UINT64_MAX;}
-static link_snapshot_t link_snapshot(void){return (link_snapshot_t){.device="aabbccddeeff",.ip="255.255.255.255",.wifi=true,.revision=UINT32_MAX,.owner=UINT32_MAX};}
+static link_snapshot_t link_snapshot(void){return (link_snapshot_t){.device="aabbccddeeff",.ip="255.255.255.255",.wifi=true,.standby=true,.revision=UINT32_MAX,.owner=UINT32_MAX};}
 '''
 with tempfile.TemporaryDirectory(prefix='vibe-discovery-') as directory:
  p=Path(directory)
@@ -126,10 +137,184 @@ with tempfile.TemporaryDirectory(prefix='vibe-discovery-') as directory:
 int main(void) {{char text[{limit}];
  int n=vibe_discovery_json(text,sizeof(text)-1,false,true,false);assert(n>0 && n<{limit}-1);
  assert(strstr(text,"agentMulti") && strstr(text,"computers"));
+ assert(strstr(text,"standby\\":0"));
+ n=vibe_discovery_json(text,sizeof(text)-1,true,true,true);assert(n>0 && strstr(text,"standby\\":1"));
  n=vibe_discovery_json(text,sizeof(text),false,false,false);assert(n>0 && n<=512);
  assert(vibe_discovery_json(text,16,false,true,false)==0);
+ link_snapshot_t state=link_snapshot();
+ for(unsigned i=0;i<3600;i++)publish_metadata_if_changed(state);
+ assert(publications==1);
+ state.standby=false;state.owner=2;publish_metadata_if_changed(state);
+ assert(publications==1);
+ state.busy=true;publish_metadata_if_changed(state);
+ state.paired=true;publish_metadata_if_changed(state);
+ state.ip[0]='1';publish_metadata_if_changed(state);
+ state.wifi=false;publish_metadata_if_changed(state);
+ assert(publications==5);
  puts("Discovery formatter: maximum numeric widths, bounded replies and ATT metadata PASS");return 0;}}
 '''
- (p/'formatter.c').write_text(fixture+formatter+main)
+ (p/'formatter.c').write_text(fixture+formatter+metadata+main)
  subprocess.run([os.getenv('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror',str(p/'formatter.c'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)
+
+# Exercise the actual standby wait with a local descriptor pair standing in
+# for the ESP-IDF event counter. Inject ingress just after the queue check.
+signal=source[source.index('static bool signal_idle_receiver(void) {'):source.index('void vibe_receive_ble(')]
+wait=source[source.index('static int idle_receive_wait('):source.index('static void network_task(')]
+fixture=r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/select.h>
+#include <unistd.h>
+enum {VIBE_PORTAL_DATA_READY=1};
+static int udp,idle_fd,ble_rx_queue=1,tx_queue=2,net_commands=3,queued,inject,checks;
+static atomic_bool idle_waiting;
+static bool signal_idle_receiver(void);
+static int uxQueueMessagesWaiting(int queue) {
+    assert(queue>=1 && queue<=3 && atomic_load(&idle_waiting));
+    if (queue==1) ++checks;
+    if (inject) {inject=0;assert(signal_idle_receiver());}
+    return queued==queue;
+}
+static int counter_out;
+static ssize_t signal_counter(int fd,const void *bytes,size_t n) {
+    assert(fd==idle_fd);
+    return write(counter_out,bytes,n);
+}
+#define write signal_counter
+'''
+main=r'''
+int main(void) {
+    int counter[2],data[2];
+    assert(pipe(counter)==0 && pipe(data)==0);
+    idle_fd=counter[0];counter_out=counter[1];udp=data[0];
+    assert(!signal_idle_receiver());
+    queued=1;assert(idle_receive_wait(1000)==0 && !atomic_load(&idle_waiting));
+    queued=0;inject=1;assert(idle_receive_wait(1000)==0 && !atomic_load(&idle_waiting));
+    assert(checks==2 && !inject);
+    queued=2;assert(idle_receive_wait(1000)==0);
+    queued=3;assert(idle_receive_wait(1000)==0);queued=0;
+    /* Counter drained. A simultaneous UDP packet remains readable. */
+    assert(write(data[1],"x",1)==1);
+    inject=1;assert(idle_receive_wait(1000)==1);
+    char byte;assert(read(udp,&byte,1)==1 && byte=='x');
+    assert(idle_receive_wait(0)==0 && !atomic_load(&idle_waiting));
+    close(idle_fd);assert(idle_receive_wait(0)<0 && !atomic_load(&idle_waiting));
+    close(data[0]);close(data[1]);close(counter_out);
+    puts("Idle receive: queued BLE, wake during wait, simultaneous LAN, timeout and select failure PASS");
+}
+'''
+with tempfile.TemporaryDirectory(prefix='vibe-standby-') as directory:
+    p=Path(directory)
+    (p/'idle.c').write_text(fixture+signal+'\n#undef write\n'+wait+main)
+    subprocess.run([os.getenv('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',
+                    str(p/'idle.c'),'-o',str(p/'test')],check=True)
+    subprocess.run([str(p/'test')],check=True,timeout=5)
+
+# Run the production order of coexistence / modem operations, including an
+# unconfirmed Wi-Fi write, loss of one transport, and a failed SDK request.
+policy=source[source.index('#if CONFIG_ESP_COEX_POWER_MANAGEMENT\nstatic vibe_coex_power_t'):begin]
+fixture=r'''
+#include "wifi_power.h"
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <arpa/inet.h>
+#define ESP_LOGI(...) ((void)0)
+#define ESP_LOGW(...) ((void)0)
+#define xSemaphoreTake(...) ((void)0)
+#define xSemaphoreGive(...) ((void)0)
+typedef int esp_err_t;
+typedef int wifi_ps_type_t;
+enum { ESP_OK=0,WIFI_PS_NONE=1,WIFI_PS_MAX_MODEM=2,WIFI_PS_MIN_MODEM=3 };
+static bool ble_owner,standby,wifi_online,wifi_started,ap_started,ble_active,ble_quiet,capture_requested;
+static bool coex_on,coex_fail,stale_ps;
+static atomic_bool radio_streaming,voice_streaming;
+static uint64_t wifi_seen,retry_power_at,standby_wifi_seen,now;
+static struct sockaddr_in ble_peer;
+static vibe_wifi_power_t wifi_power;
+static vibe_wifi_power_action_t failed_power;
+static int applied,calls,coex_calls;
+static uint64_t vibe_now(void) {return now;}
+static int esp_wifi_set_ps(int mode) {
+    assert(!coex_on || mode==WIFI_PS_MAX_MODEM || coex_fail);
+    ++calls;applied=mode;return ESP_OK;
+}
+static int esp_wifi_get_ps(int *mode) {*mode=stale_ps?WIFI_PS_MIN_MODEM:applied;return ESP_OK;}
+#if CONFIG_ESP_COEX_POWER_MANAGEMENT
+static uint64_t ble_seen;
+static uint32_t owner_generation=1;
+static int esp_wifi_coex_pwr_configure(bool target) {
+    assert(wifi_started);
+    if (target) assert(!ap_started && applied==WIFI_PS_MAX_MODEM && !stale_ps);
+    ++coex_calls;
+    if (coex_fail) return 1;
+    coex_on=target;return ESP_OK;
+}
+#endif
+static bool dual_rate;
+static void vibe_ble_link_mode(bool active,uint16_t handle,bool quiet,bool long_dual) {
+    dual_rate=long_dual;
+    assert(handle==(ble_owner?7:UINT16_MAX));ble_active=active;ble_quiet=quiet;
+}
+static void vibe_voice_power(bool active){(void)active;}
+'''
+main=r'''
+int main(void) {
+    now=1000;wifi_seen=900;ble_peer.sin_port=htons(8);
+    standby=true;ble_owner=true;apply_wifi_power();
+    assert(ble_quiet && !calls && !coex_calls);
+    ble_owner=false;wifi_online=wifi_started=true;apply_wifi_power();
+    assert(applied==WIFI_PS_MAX_MODEM && !coex_on);
+    standby=false;apply_wifi_power();assert(applied==WIFI_PS_MIN_MODEM);
+    standby=true;ble_owner=true;stale_ps=true;
+#if CONFIG_ESP_COEX_POWER_MANAGEMENT
+    ble_seen=850;
+#endif
+    apply_wifi_power();assert(!coex_on && wifi_power.mode==V_WIFI_POWER_UNCHANGED);
+    int writes=calls;
+    now=2999;apply_wifi_power();assert(calls==writes);
+    now=3000;stale_ps=false;apply_wifi_power();assert(calls==writes+1);
+    assert(wifi_power.mode==V_WIFI_POWER_STANDBY && coex_on==CONFIG_ESP_COEX_POWER_MANAGEMENT);
+    int transitions=coex_calls;
+    for (int i=0;i<200;i++) apply_wifi_power();
+    assert(transitions==coex_calls && calls==writes+1);
+    capture_requested=true;apply_wifi_power();
+    assert(ble_active && !ble_quiet && !coex_on && applied==WIFI_PS_NONE);
+    voice_activity(true);
+    capture_requested=false;apply_wifi_power();
+    assert(ble_active && !ble_quiet && !coex_on && applied==WIFI_PS_NONE);
+    radio_streaming=true;voice_activity(false);assert(ble_active && applied==WIFI_PS_NONE);
+    radio_streaming=false;apply_wifi_power();assert(!ble_active && applied==WIFI_PS_MAX_MODEM);
+#if CONFIG_ESP_COEX_POWER_MANAGEMENT
+    assert(coex_on && standby_wifi_seen==850);
+    now=5350;wifi_seen=now;apply_wifi_power();
+    assert(!coex_on && applied==WIFI_PS_MAX_MODEM);
+    ble_seen=now;apply_wifi_power();assert(!coex_on);
+    now=65350;wifi_seen=ble_seen=now;coex_fail=true;apply_wifi_power();
+    assert(!coex_on && applied==WIFI_PS_MAX_MODEM);
+    coex_fail=false;apply_wifi_power();assert(!coex_on);
+    now+=30000;wifi_seen=ble_seen=now;apply_wifi_power();assert(coex_on);
+    for(unsigned n=0;n<=15;n++) {
+        now+=2000;wifi_seen=ble_seen=now;apply_wifi_power();
+        assert(dual_rate==(n==15));
+    }
+    coex_fail=true;voice_activity(true);assert(applied==WIFI_PS_NONE && !dual_rate);
+    coex_fail=false;now+=2000;apply_wifi_power();assert(!coex_on);
+    voice_activity(false);
+#endif
+    ap_started=true;apply_wifi_power();assert(!coex_on && applied==WIFI_PS_MIN_MODEM);
+    puts("Network power: Wi-Fi/BLE, dual, readback, restoration, SDK failures, portal PASS");
+}
+'''
+with tempfile.TemporaryDirectory(prefix='vibe-power-') as directory:
+    p=Path(directory)
+    (p/'power.c').write_text(fixture+policy+main)
+    for enabled in [0,1]:
+        subprocess.run([os.getenv('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',
+                        '-I'+str(ROOT/'main/vibe'),f'-DCONFIG_ESP_COEX_POWER_MANAGEMENT={enabled}',
+                        str(p/'power.c'),'-o',str(p/'test')],check=True)
+        subprocess.run([str(p/'test')],check=True)

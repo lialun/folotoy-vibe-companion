@@ -322,7 +322,10 @@ replace one. Forget removes persistence without interrupting the current link.
 On every boot/outage, try the last successful profile and then every other
 saved profile, including hidden/unavailable-in-scan SSIDs. Driver failure moves
 to the next profile; a fifteen-second attempt timeout bounds missing callbacks.
-Failed rounds back off 5/10/20/40/60 seconds. Healthy links trigger no background
+Failed rounds back off 5/10/20/40/60 seconds. From the fifth failed round,
+an idle blank device with recent traffic from the BLE owner waits 180 seconds
+between rounds. Waking or losing BLE restores the original deadline. The
+500 ms gap between profiles is unchanged. Healthy links trigger no background
 scans or profile hopping. Without saved Wi-Fi, first boot leaves the Wi-Fi radio
 stopped and uses BLE discovery. Only an explicit Wi-Fi choice opens the hotspot;
 an unavailable saved network or later outage preserves the page and timer.
@@ -413,8 +416,8 @@ reclaims its **8 KiB stack**. Audio cancels and joins that worker before using i
 resources. Sleeping or suspending a task alone does not reclaim its stack.
 
 The Mac owns radio HTTP(S), HLS/ICY parsing and native audio decoding. The
-device owns only a sixteen-frame ADPCM receiver and one PCM output block, allocated
-for each listening session. No device radio HTTP/TLS or MP3/AAC decoder runs.
+device borrows the shared audio arena for a sixteen-frame ADPCM receiver and
+reuses the capture PCM buffer for each listening session. No device radio HTTP/TLS or MP3/AAC decoder runs.
 Voice ends the radio session before capture;
 after voice, rebuild radio only if listening was previously requested. A paused
 radio stays paused. Do not retain large radio resources merely to avoid a
@@ -426,12 +429,29 @@ Every allocation needs one owner, a lifetime and a failure policy:
 | --- | --- | --- |
 | Voice PCM, 3,200 B | Audio service / application lifetime | Reserve at startup; roll back failed startup; never lend it to another module |
 | Core task stacks, 33 KiB total | Main, audio, network, LVGL / application lifetime | Measure worst paths before resizing; do not add a permanent task per page |
-| LVGL pool 26 KiB + display DMA 9,600 B | UI / application lifetime | Rebuild module objects inside the pool; keep DMA requirements distinct from ordinary heap |
+| LVGL pool 26 KiB + one 4,800 B display DMA stripe | UI / application lifetime | Rebuild module objects inside the pool; keep DMA requirements distinct from ordinary heap |
 | Weather stack 8 KiB and HTTP/TLS/body/parse workspace | Disposable weather worker / one update | Cancel, clean up, externally join/delete before audio; allocation failure defers weather |
-| Radio encoded blocks 12,864 B + 96 B metadata + PCM 3,200 B | Audio owner / one radio session | Sixteen separate 804 B blocks tolerate post-voice heap fragmentation. Detach under receiver mutex, then free all blocks on voice/exit/failure; no extra reader task |
+| Radio encoded blocks 12,864 B + 96 B metadata + PCM 3,200 B | Audio owner / one radio session | Borrow the shared media arena and reuse PCM. Detach under the receiver mutex and release the lease before voice, on exit or on failure. |
 | Wi-Fi credential bank, 487 B | Network service / application lifetime | Five profiles; separate mutex; serialize at most 491 payload bytes on existing worker stacks, save before replacing; never return passwords through LAN/portal reads |
-| Saved station list | Catalog / application lifetime | Allocate `12 + 306 × count` bytes (maximum 6,132), not a permanent 20-slot array; store only actual null-terminated names/URLs in NVS; accept legacy 16-slot blobs |
-| Station-list transfer staging | Configuration transaction / bounded transfer | Allocate by incoming count only while audio is idle; cancel before audio starts; promote the staged list on atomic commit without another full-size copy; preserve the old list on failure; expire abandoned transfers |
+| Saved station list | Catalog / application lifetime | RAM and NVS share the v2 header (12 B) plus actual terminated names and URLs, at most 6,132 B. Validate before adoption. Compact v1 and old 16-slot blobs in place. |
+| Station-list transfer staging | Configuration transaction / bounded transfer | Start with two terminators per station. A growing edit can temporarily require both the old and new allocations alongside the active list. A failed growth or save keeps the active list. Commit the packed block directly to NVS, then transfer ownership. |
+
+The network worker uses one 1,538 B scratch for DNS, UDP reception, control
+transmission and a detached voice block. DNS completes before receiving.
+The parser consumes or copies inbound data before any reuse. HTTP callbacks,
+BLE callbacks and capture never borrow this memory. Each BLE link may hold
+one control and one radio assembly, each with an 8 B ingress header and up to
+1,537 B or 818 B of data respectively. A completed packet moves to the
+four-entry network queue. Include four queued packets and a worker-owned
+packet in peak estimates, plus allocator overhead. Clear incomplete packets
+on error, reset, disconnect or two-second expiry via the existing host callout.
+
+Size optimization keeps assertions, task stacks and the LVGL pool intact.
+The existing USB memory report also reports the cumulative number of SDK
+heap failures and the most recent size and capability mask when nonzero.
+The callback stores only counters. It does no logging or allocation. A
+failed optional allocation may recover. This counter excludes policy
+rejections and failures inside LVGL's own pool.
 
 For each new feature, document its **simultaneous peak**, including library
 allocations, task stacks, DMA and temporary copies. Calculate overlap from actual
@@ -552,20 +572,45 @@ retains validated HTTP(S) and disposable TLS resources. Radio TLS runs on the
 Mac and does not allocate device TLS buffers. Do not change fonts, UI pools,
 communication buffers or stack budgets to conceal an optional radio allocation.
 
-New paired clients negotiate a 10-second combined readiness/time beacon and
-30-second peer expiry. The installed firmware accepts 5–30 seconds; its hello
-advertises the upper bound of that capability, not the chosen interval. This
-client policy change needs no firmware update or additional device RAM.
-Discovery remains every two seconds; peers without negotiation retain 5/15
-seconds. Client 0.8.0 still chooses 30/90 seconds on the same firmware.
-Audio/keyboard readiness changes send immediately.
-Voice, keys, configuration and Agent notifications are event-driven and never
-wait for a heartbeat. Replies replace device fallback pings, due only after the
-negotiated interval plus two seconds without outgoing traffic. Passive expiry
-allows three missed beacons; this interval prioritizes connection-state updates
-without changing event delivery. Client
-exit marks audio/keyboard unavailable immediately. Idle Wi-Fi remains MIN_MODEM;
-changing listen intervals requires separate latency/reception measurements.
+The Mac sends status over each available link at a one-second cadence.
+After an authorized hello reports standby, healthy idle sessions use two
+seconds. Older firmware keeps the original cadence. Media, pending operations
+and a missing reply on a previously live path restore one-second probes.
+Readiness changes, key events and Agent alerts go out without waiting for
+a heartbeat. The separate ten-second negotiated interval controls firmware
+fallback pings and the input ownership lease. Keep the three-second backup
+freshness, six-second link watchdog and nine-second Mac session expiry.
+
+In standby, a pair of authenticated status packets received on established
+endpoints within 750 ms can share one controller update. Compare the owner,
+settings revision, transport preference, time, time zone, readiness and
+capabilities after renewing each path separately. A successful full hello
+on the first path allows a type-4 ping on the other. Each path gets a full
+reply again on the next status after six seconds. Failed submission, stale
+paths, single-link operation and legacy status use normal replies. Never
+cache credentials. Accepted status replies also cover the fallback ping.
+Skip clock writes for offsets of one second or less. Refresh public BLE
+metadata only when pairing, occupancy, Wi-Fi or address changes.
+
+A fresh, authorized Agent alert wakes the controller queue immediately.
+Duplicate deliveries do not signal it again. The overlay keeps the screen
+visible for its display window without moving the last user activity time.
+A dark device returns to standby when the alert ends unless a key press,
+timer completion or another wake reason still requires the display.
+
+Blanking preserves every connected transport. Automatic light sleep and
+Wi-Fi modem sleep keep the device online. Longer listen intervals may delay
+downlink and miss broadcasts. Check Wi-Fi-only, BLE-only and dual-link alert
+latency, first speech, handover and recovery on battery power.
+
+With both authenticated paths active, the network worker enables ESP-IDF
+coexistence power management only after confirming the standby modem setting
+with `esp_wifi_get_ps()`. Both paths need traffic less than 4.5 seconds old.
+A stale path exits this mode and delays re-entry for one minute. Foreground
+work, voice, radio and provisioning request normal arbitration first.
+SDK failures retry independently of media. The normal single-link modem
+policy remains available if coexistence power management is unavailable.
+Use the gate configuration in `sdkconfig.defaults` to exercise this path.
 
 Standby must leave a real automatic-Light-sleep window. Three ADC keys share
 one low-level GPIO interrupt: once all gestures settle, the button component
@@ -576,11 +621,14 @@ the first gesture, release and long-press semantics. Arming failure resumes
 polling, and ISR setup failure retains normal polling. Teardown disables wake
 and removes the handler before releasing ADC. Validate all three actual keys.
 
-Blank controller/network waits are up to 30 seconds, interrupted immediately
-by queue/socket events. The controller caps its wait at a running timer's exact
+The blank controller waits up to 30 seconds. The idle network worker waits
+up to five seconds on UDP and a shared event counter. BLE ingress, local
+commands and outgoing work wake it immediately. Peer freshness, retry and
+clock deadlines shorten the wait. Missing event support or a select failure
+restores the 250 ms polling cap. The controller caps its wait at a running timer's exact
 deadline. Provisioning, reconnect, recording and visible UI keep short waits;
-network commands and display transitions wake the socket. Receive timestamps
-are taken after blocking, so fresh packets cannot look thirty seconds old.
+the loopback socket still wakes short receives. Read timestamps after
+blocking to avoid aging fresh packets.
 Cached RSSI is queried while visible. Memory logs run only with a USB host.
 Weather still refreshes every fifteen minutes, with at most one idle wait of
 scheduling delay and no additional resident worker. Radio/voice ownership and
@@ -648,7 +696,7 @@ and conversion effects. No battery-life claim follows from a successful build.
 
 Use notification/queue waits and cached data. Do not search/probe station
 libraries on the ESP32. Radio and voice temporarily disable Wi-Fi modem sleep
-for their audio sessions, then restore MIN_MODEM.
+for their audio sessions, then restore the applicable idle mode.
 Stop retrying after bounded repeated failures. Stable radio reception takes
 priority over an assumed power saving; increased Wi-Fi power alone does not fix
 an upstream outage. A finite FIFO cannot conceal arbitrary network gaps.

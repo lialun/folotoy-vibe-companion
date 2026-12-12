@@ -2,9 +2,9 @@
 
 # Vibe Companion
 
-**Voice input, Agent alerts and quota management, with quick switching between Macs.**
+**Hold to dictate on your Mac. When your AI finishes a task, the screen on your desk lights up.**
 
-**One companion, multiple computers. Reconnect between home and work, switch quickly at your desk, and choose Wi-Fi or Bluetooth for your network.**
+[Get the 1.1.0 firmware and Mac app](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0) · [Setup guide](docs/vibe/README.md) · [Community page](https://ai-passport.folotoy.cn/plays/2174/)
 
 ![Vibe Companion: voice input and AI quotas](assets/brand/vibe-companion-hero.png)
 
@@ -67,7 +67,7 @@ Discover and connect devices, configure voice input, integrate Agents and adjust
 | Your own Agent | Task events through local callbacks | Percentages, multiple windows, model quotas or monetary balances |
 
 Install built-in integrations in the desktop app and reuse your existing Agent login. To connect your own Agent, copy the app's prompt and let your coding Agent add alert and quota callbacks.
-Cursor/Kimi Code require desktop 1.0.5 or later. Keep device firmware 1.0.4; no new flash is needed. [Setup and verification](docs/vibe/native-agents.md).
+Update the device firmware and every Mac to 1.1.0 together. [Set up Cursor and Kimi Code](docs/vibe/native-agents.md).
 Fields depend on the data each Agent provides. Unavailable data is quietly skipped. [Agent integration](docs/vibe/agents.md) · [Quota guide](docs/vibe/quotas.md)
 
 ## More beside you

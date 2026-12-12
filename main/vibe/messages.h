@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define VIBE_JSON_MAX 1536
-typedef enum { V_MSG_KEY, V_MSG_JSON, V_MSG_PROVISION, V_MSG_CONNECTION_CHANGED, V_MSG_AUDIO_FAIL } vibe_msg_type_t;
+typedef enum { V_MSG_KEY, V_MSG_JSON, V_MSG_PROVISION, V_MSG_CONNECTION_CHANGED, V_MSG_AUDIO_FAIL, V_MSG_AGENT_PENDING } vibe_msg_type_t;
 enum { V_KEY_SCREEN_VISIBLE=1U<<8 };
 typedef struct {
     vibe_msg_type_t type;

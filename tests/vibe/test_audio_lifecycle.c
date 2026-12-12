@@ -29,7 +29,7 @@ static bool ble_streaming;
 static vibe_media_owner_t media_owner;
 static unsigned tail_waits;
 static bool press_during_tail;
-void vibe_ble_streaming(bool active,uint16_t handle) {(void)handle;ble_streaming=active;}
+void vibe_ble_link_mode(bool active,uint16_t handle,bool standby,bool dual) {(void)handle;(void)standby;(void)dual;ble_streaming=active;}
 static bool replace_during_read,ready_reply=true,change_owner_during_read;
 static unsigned reads_before_ready,release_after_reads=1,read_count;
 static uint64_t ready_at;
@@ -53,8 +53,8 @@ static bool network_uplink,network_effect,radio_intent;
 static uint64_t network_release_at;
 static void network_power_tick(void) {
     if(network_release_at && now>=network_release_at)network_uplink=false;
-    vibe_ble_streaming(network_uplink || radio_intent,1);
-    vibe_wifi_power_action_t action=vibe_wifi_power_next(&network_power,true,false,network_uplink,radio_intent);
+    vibe_ble_link_mode(network_uplink || radio_intent,1,false,false);
+    vibe_wifi_power_action_t action=vibe_wifi_power_next(&network_power,true,false,network_uplink,radio_intent,false);
     if(action==V_WIFI_POWER_UNCHANGED)return;
     network_effect=true;
     esp_wifi_set_ps(action==V_WIFI_POWER_AWAKE?WIFI_PS_NONE:WIFI_PS_MIN_MODEM);

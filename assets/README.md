@@ -149,3 +149,7 @@ license is distinct from this project's MIT source license.
 ## Native Agent adapter references
 
 Cursor and Kimi quota/auth modules adapt MIT-licensed code and schemas from [CodexBar](https://github.com/steipete/CodexBar/tree/d4cbf1187d37fa947095c7ae920ceca71081dca0) and [AgentMeter](https://github.com/fdtorres1/AgentMeter/tree/34688430cc1fa430607246357fa7c175f5440f99). Full notices are retained in [codexbar.txt](licenses/codexbar.txt) and [agentmeter.txt](licenses/agentmeter.txt), included in desktop/release notices. No upstream sound packs, browser import frameworks or UI are bundled.
+
+## Vibe Companion 1.1.0 release illustrations
+
+The [release gallery](../docs/vibe/publication.md) uses PNGs numbered 1 through 5 in `brand/v110/` for voice, alerts, quotas, switching and dual links. Generated for the project with the built-in image tool for GitHub and the community page only. No firmware inclusion or separate third-party assets.

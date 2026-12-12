@@ -23,6 +23,13 @@ esp_err_t esp_netif_sntp_reachability(unsigned index,unsigned *reachability) {
 }
 void esp_netif_sntp_deinit(void) { assert(allocated);allocated=false;++stops; }
 int main(void) {
+    assert(vibe_clock_adjust_needed(0,1800000000));
+    assert(!vibe_clock_adjust_needed(1800000000,0));
+    assert(vibe_clock_adjust_needed(1800000000,1800000002));
+    assert(vibe_clock_adjust_needed(1800000000,1799999998));
+    for(int offset=-1;offset<=1;offset++)
+        assert(!vibe_clock_adjust_needed(1800000000,1800000000+offset));
+    assert(!vibe_clock_adjust_needed(4102444800LL,4102444799LL));
     vibe_clock_sync_t s={0};
     assert(!vibe_clock_valid(1699999999) && vibe_clock_valid(1700000000));
     assert(vibe_clock_valid(4102444800LL) && !vibe_clock_valid(4102444801LL));

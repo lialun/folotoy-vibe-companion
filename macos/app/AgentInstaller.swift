@@ -153,12 +153,31 @@ enum AgentInstaller {
         defer { try? fm.removeItem(at:temporary) }
         guard Darwin.rename(temporary.path,file.path)==0 else { throw AgentInstallError(text:"配置保存失败，原文件未修改") }
     }
-    static func prepareHelper()throws {
+    static func prepareHelper(at helper:URL=helper)throws {
         guard let binary=Bundle.main.executableURL else { throw AgentInstallError(text:"无法定位通知接收程序") }
         let content=try Data(contentsOf:binary)
-        if (try? Data(contentsOf:helper)) != content { try privateWrite(content,to:helper,backup:false);try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:helper.path) }
+        if (try? Data(contentsOf:helper)) != content { try privateWrite(content,to:helper,backup:false) }
+        // Repair a previous installation interrupted between the write and chmod.
+        try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:helper.path)
+    }
+    static let clientDirectory="vibe-client-v1"
+    static func prepareCustomHelper(at target:URL=helper)throws {
+        try prepareHelper(at:target)
+        try installClient(nextTo:target)
+    }
+    private static func installClient(nextTo target:URL)throws {
+        guard let resources=Bundle.main.resourceURL else{throw AgentInstallError(text:"找不到接入模块")}
+        let directory=target.deletingLastPathComponent().appendingPathComponent(clientDirectory)
+        for name in ["quota-refresh.mjs","client.mjs","agents-custom.md","agents-custom.zh_CN.md"] {
+            let content=try Data(contentsOf:resources.appendingPathComponent("AgentAdapters/shared/"+name))
+            let file=directory.appendingPathComponent(name)
+            if (try? Data(contentsOf:file)) != content {try privateWrite(content,to:file,backup:false)}
+        }
     }
     static func refreshPreparedPlugins()throws {
+        if FileManager.default.fileExists(atPath:PairingStore.directory.appendingPathComponent(clientDirectory).path) {
+            try installClient(nextTo:helper)
+        }
         for source in ["opencode","dsh"] {
             let name="vibe-companion-"+source
             let target=PairingStore.directory.appendingPathComponent("agents/"+name)

@@ -175,9 +175,14 @@ static void create_status(void) {
 #include "ui_agent.inc"
 #include "ui_onboarding.inc"
 #include "ui_connection.inc"
-void vibe_ui_init(void) {
+/* Release the startup snapshot before LVGL setup and the first refresh.
+ * With -Os, inlining this into init keeps two full status copies on main. */
+static __attribute__((noinline)) const palette_t *initial_palette(void) {
     vibe_status_t s;vibe_snapshot(NULL,NULL,&s);
-    palette=vibe_appearance_light(&s.appearance,time(NULL),s.tz_minutes)?&light_palette:&dark_palette;
+    return vibe_appearance_light(&s.appearance,time(NULL),s.tz_minutes)?&light_palette:&dark_palette;
+}
+void vibe_ui_init(void) {
+    palette=initial_palette();
     if (!bsp_lvgl_lock(1000)) return;
     body=vibe_font_20; body.fallback=&lv_font_montserrat_20;
     small=buddy_font_16; small.fallback=&lv_font_montserrat_14;
@@ -239,16 +244,16 @@ static void home_module(const vibe_model_t *m,const vibe_prefs_t *p,const vibe_s
     unsigned base=weather?4:0,extra=s->quota_pages,wp=0,total=base+extra;
     unsigned page=total?m->weather_page%total+1:1;
     bool selected_quota=vibe_quota_select(m->weather_page,base,extra,&wp);
-    vibe_quota_card_t quota=s->quota;
-    bool quota_visible=!m->radio_active && !timer && selected_quota && quota.count;
+    const vibe_quota_card_t *quota=&s->quota;
+    bool quota_visible=!m->radio_active && !timer && selected_quota && quota->count;
     int kind=m->radio_active?6:timer?0:quota_visible?7:weather?(int)wp+1:5;
-    if (module_kind!=kind || (kind==7 && quota_rows!=quota.count)) {if(kind==7)quota_rows=quota.count;create_module(kind);}
+    if (module_kind!=kind || (kind==7 && quota_rows!=quota->count)) {if(kind==7)quota_rows=quota->count;create_module(kind);}
     home_lines=0;
     if (m->radio_active) {
         radio_update(m,s);
         return;
     }
-    if (quota_visible) {quota_update(&quota,page,total,now);return;}
+    if (quota_visible) {quota_update(quota,page,total,now);return;}
     if (weather) {
         weather_update(wp,page,total,p,s,now);
         for (unsigned i=0;i<module_count;i++) show(module_text[i],(home_lines & (1U<<i))!=0);

@@ -24,6 +24,19 @@ struct TransportPolicy {
     mutating func reset() { switchedAt = .distantPast }
 }
 
+// Keep a second opportunity for a missed reply inside the existing six
+// second link watchdog. Do not extend the failover or voice deadlines.
+enum StandbyHeartbeat {
+    static func interval(blank:Bool,busy:Bool,wifi:Date,ble:Date,now:Date)->TimeInterval {
+        guard blank,!busy else {return 1}
+        let wifiAge=now.timeIntervalSince(wifi),bleAge=now.timeIntervalSince(ble)
+        let recovery:Range<TimeInterval>=3..<TransportPolicy.silence
+        guard min(wifiAge,bleAge)>=0,min(wifiAge,bleAge)<3,
+              !recovery.contains(wifiAge),!recovery.contains(bleAge) else {return 1}
+        return 2
+    }
+}
+
 struct VoiceLossWindow {
     private var began:Date?,received=0,missing=0,bad=false
     private(set) var percent=0

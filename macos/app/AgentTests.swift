@@ -249,15 +249,48 @@ enum AgentTests {
         let custom=AgentReceiver(endpoint:publicEndpoint)
         try! custom.start(quota:{customQuotas.append($0)}) {customEvents.append($0)}
         defer{try? FileManager.default.removeItem(at:publicEndpoint)}
-        func publicCall(_ flag:String,_ body:[String:Any],extra:[String]=[]) {
-            let child=Process();child.executableURL=Bundle.main.executableURL;child.arguments=[flag]+extra
-            var env=ProcessInfo.processInfo.environment;env["VIBE_AGENT_ENDPOINT"]=publicEndpoint.path;child.environment=env
+        func invoke(_ args:[String],_ data:Data=Data(),endpoint:URL?=nil,status:Int32=0)->[String:Any] {
+            let child=Process();child.executableURL=Bundle.main.executableURL;child.arguments=args
+            var env=ProcessInfo.processInfo.environment;env["VIBE_AGENT_ENDPOINT"]=(endpoint ?? publicEndpoint).path;child.environment=env
             let input=Pipe(),output=Pipe();child.standardInput=input;child.standardOutput=output
-            try! child.run();input.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject:body));try! input.fileHandleForWriting.close();child.waitUntilExit()
-            check(child.terminationStatus==0 && String(decoding:output.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)=="{}","public helper remains fail open")
+            try! child.run();input.fileHandleForWriting.write(data);try! input.fileHandleForWriting.close()
+            let deadline=Date().addingTimeInterval(3)
+            while child.isRunning && Date()<deadline { RunLoop.current.run(until:Date().addingTimeInterval(0.005)) }
+            check(!child.isRunning,"bounded helper call")
+            let reply=output.fileHandleForReading.readDataToEndOfFile()
+            check(child.terminationStatus==status,"bridge exit status "+args.joined(separator:" "))
+            check(!String(decoding:reply,as:UTF8.self).contains("private-fixture"),"diagnostics never echo input")
+            return try! JSONSerialization.jsonObject(with:reply) as! [String:Any]
         }
-        publicCall("--notify",["schema":1,"source":"test-company","name":"Company Agent","event":"approval","session_id":"s","event_id":"r1"])
-        publicCall("--quota",["schema":1,"source":"test-company","name":"Company Agent","sample_id":"p1","observed_at":Date().timeIntervalSince1970,"items":[["label":"Weekly","remaining":42.5,"window_minutes":10080]]])
+        func publicCall(_ flag:String,_ body:[String:Any],extra:[String]=[]) {
+            let reply=invoke([flag]+extra,try! JSONSerialization.data(withJSONObject:body))
+            check(reply.isEmpty,"public helper remains fail open")
+        }
+        let alert:[String:Any]=["schema":1,"source":"test-company","name":"Company Agent","event":"approval","session_id":"s","event_id":"r1"]
+        let quota:[String:Any]=["schema":1,"source":"test-company","name":"Company Agent","sample_id":"p1","observed_at":Date().timeIntervalSince1970,"items":[["label":"Weekly","remaining":42.5,"window_minutes":10080]]]
+        check(invoke(["--check"])["status"] as? String=="reachable","live desktop replies to an authenticated probe")
+        let staleEndpoint=file.appendingPathExtension("staleEndpoint")
+        defer{try? FileManager.default.removeItem(at:staleEndpoint)}
+        var wrong=try! JSONSerialization.jsonObject(with:Data(contentsOf:publicEndpoint)) as! [String:Any]
+        wrong["token"]=String(repeating:"0",count:64)
+        try! AgentInstaller.privateWrite(JSONSerialization.data(withJSONObject:wrong),to:staleEndpoint,backup:false)
+        check(invoke(["--check"],endpoint:staleEndpoint,status:3)["code"] as? String=="companion_unreachable","stale credentials cannot pass a probe")
+        for (flag,body) in [("--notify",alert),("--quota",quota)] {
+            let data=try! JSONSerialization.data(withJSONObject:body)
+            check(invoke([flag,"--check"],data)["status"] as? String=="valid","dry run validates the real payload")
+            check(invoke([flag,"--check"],Data("private-fixture".utf8),status:2)["code"] as? String=="expected_json_object","malformed input")
+            check(invoke([flag,"--check"],Data(repeating:32,count:flag=="--quota" ? 8193:4097),status:2)["code"] as? String=="input_too_large","size cap")
+        }
+        var invalid=quota
+        invalid["items"]=[["label":"Weekly","remaining":"private-fixture"]]
+        let problem=invoke(["--check","--quota"],try! JSONSerialization.data(withJSONObject:invalid),status:2)
+        check(problem["field"] as? String=="items[0].remaining" && problem["code"] as? String=="number_0_100","actionable validation error")
+        publicCall("--quota",invalid)
+        publicCall("--notify",[:])
+        RunLoop.current.run(until:Date().addingTimeInterval(0.05))
+        check(customEvents.isEmpty && customQuotas.isEmpty,"probes, dry runs and malformed callbacks never publish")
+        publicCall("--notify",alert)
+        publicCall("--quota",quota)
         let publicDeadline=Date().addingTimeInterval(2)
         while (customEvents.isEmpty || customQuotas.isEmpty) && Date()<publicDeadline {RunLoop.current.run(until:Date().addingTimeInterval(0.01))}
         check(customEvents.first?.displayTitle=="Company Agent" && customEvents.first?.kind == .approval,"public notification helper IPC round trip")
@@ -274,6 +307,45 @@ enum AgentTests {
         let dshDeadline=Date().addingTimeInterval(2)
         while !customQuotas.contains(where:{$0.agent == .dsh}) && Date()<dshDeadline {RunLoop.current.run(until:Date().addingTimeInterval(0.01))}
         check(customQuotas.contains(where:{$0.agent == .dsh && $0.items.first?.amount=="12.50"}),"real DSH helper process forwards to builtin balance identity")
+        let desktop=AgentCenter(preview:true),liveEndpoint=file.appendingPathExtension("receipts")
+        let live=AgentReceiver(endpoint:liveEndpoint)
+        try! live.start(center:desktop)
+        desktop.enabled=false
+        func receipt(_ flag:String,_ input:[String:Any],_ status:Int32=0)->String {
+            let result=invoke([flag,"--receipt"],try! JSONSerialization.data(withJSONObject:input),endpoint:liveEndpoint,status:status)
+            return (result["status"] ?? result["code"]) as? String ?? ""
+        }
+        let info=invoke(["--check"],endpoint:liveEndpoint)
+        check(info["bridge_version"] as? Int==5,"check negotiates receipt support")
+        let fixtures=info["examples"] as! [String:[String:Any]]
+        for action in ["notify","quota"] {
+            let body=fixtures[action]!
+            check(invoke(["--"+action,"--check"],try! JSONSerialization.data(withJSONObject:body))["status"] as? String=="valid","fresh check example")
+            check(receipt("--"+action,body,2)=="test_only","example cannot enter real desktop lists")
+            publicCall("--"+action,body)
+        }
+        check(desktop.recent.isEmpty && desktop.quota.samples.isEmpty,"safe examples never reach the desktop")
+        check(receipt("--notify",alert)=="alerts_disabled" && desktop.recent.count==1,"receipt distinguishes disabled alerts")
+        desktop.enabled=true
+        check(receipt("--notify",alert,4)=="duplicate","real desktop event dedupe")
+        var another=alert;another["event_id"]="next"
+        check(receipt("--notify",another,4)=="suppressed","same-session overlap")
+        another["session_id"]="other"
+        check(receipt("--notify",another)=="accepted" && desktop.recent.count==2,"new session accepted")
+        another["private-fixture"]="private-fixture"
+        check(receipt("--notify",another,2)=="unexpected_field","unexpected fields are rejected without echo")
+        check(receipt("--quota",quota)=="accepted" && desktop.quota.samples.count==1,"desktop quota acceptance")
+        check(receipt("--quota",quota,4)=="duplicate","duplicate sample receipt")
+        var older=quota;older["sample_id"]="earlier";older["observed_at"]=Date().timeIntervalSince1970-60
+        check(receipt("--quota",older,4)=="older","old observation rejected")
+        check(invoke(["--quota","--receipt"],try! JSONSerialization.data(withJSONObject:quota),endpoint:staleEndpoint,status:3)["code"] as? String=="receipt_unknown","no acknowledgement is inconclusive")
+        check(invoke(["--notify","--quota"],status:2)["code"] as? String=="invalid_arguments","ambiguous operation never dispatches")
+        if let i=CommandLine.arguments.firstIndex(of:"--client-test") {
+            AgentBridgeTests.externalClient(script:CommandLine.arguments[i+1],endpoint:liveEndpoint,check:{check($0,$1)})
+            check(desktop.recent.contains{$0.displayTitle=="Example Agent"} &&
+                  desktop.quota.samples[.custom("example-agent")]?.items.first?.remaining==0,"external client reaches real desktop state")
+        }
+        withExtendedLifetime((live,desktop)){}
         let profiles=tempDSHProfiles(file)
         defer{try? FileManager.default.removeItem(at:profiles)}
         check(!AgentInstaller.dshInstalled(profiles:profiles),"staging a DSH bundle alone is not installation")

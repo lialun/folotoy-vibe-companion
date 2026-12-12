@@ -44,6 +44,7 @@ xcrun swift "${root}/macos/render-icon.swift" "${out}/objects"
 iconutil -c icns "${out}/objects/AppIcon.iconset" -o "${app}/Contents/Resources/AppIcon.icns"
 rm -rf "${app}/Contents/Resources/AgentAdapters"
 cp -R "${root}/macos/agents" "${app}/Contents/Resources/AgentAdapters"
+cp "${root}/docs/vibe/agents-custom.md" "${root}/docs/vibe/agents-custom.zh_CN.md" "${app}/Contents/Resources/AgentAdapters/shared/"
 cp "${root}/LICENSE" "${app}/Contents/Resources/LICENSE.txt"
 package_documentation "${app}/Contents/Resources"
 package_installation install.md "${app}/Contents/Resources/Installation.md"
@@ -64,7 +65,7 @@ cc -std=c11 -Wall -Wextra -Werror -I"${root}/main/vibe" \
     "${root}/tests/vibe/test_radio_stream.c" "${root}/main/vibe/adpcm.c" \
     -o "${out}/objects/radio-vector"
 "${out}/objects/radio-vector" "${out}/objects/radio-vector.bin"
-"${app}/Contents/MacOS/VibeCompanion" --self-test --agent-tests --native-wire-output "${out}/objects/native-agent-fixtures"
+"${app}/Contents/MacOS/VibeCompanion" --self-test --agent-tests --client-test "${root}/tests/agents/test_custom.mjs" --native-wire-output "${out}/objects/native-agent-fixtures"
 cc -std=c11 -Wno-deprecated-declarations -I"${root}/tests/vibe/vendor/cjson" \
     -c "${root}/tests/vibe/vendor/cjson/cJSON.c" -o "${out}/objects/native-agent-cjson.o"
 cc -std=c11 -Wall -Wextra -Werror -I"${root}/main/vibe" -I"${root}/tests/vibe/vendor/cjson" \

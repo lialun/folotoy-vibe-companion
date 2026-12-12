@@ -230,7 +230,7 @@ then verify wake, one chime, no duplicate and timely voice input on the toy.
 
 ## Quotas and custom Agents
 
-The same integration controls provide [quota collection](quotas.md). **Connect your own Agent** prepares a copyable prompt for both alerts and quotas; see [the local callback contract](agents-custom.md).
+The same integration controls provide [quota collection](quotas.md). **Connect your own Agent** prepares a prompt for alerts, quotas or both, with connectivity checks, payload validation, desktop receipts and an optional Node.js module. See [the local callback contract](agents-custom.md).
 
 ## Multiple computers
 

@@ -11,9 +11,9 @@ esp_err_t vibe_ble_init(void);
  * network worker's otherwise-unused task notification for its host join. */
 esp_err_t vibe_ble_pause(void);
 /* Network worker intent; only the input owner uses streaming parameters.
- * Notification-only connections retain conservative idle parameters. All GAP
+ * Blanked notification links may use the standby interval. All GAP
  * procedures remain serialized on the host. UINT16_MAX means no BLE owner. */
-void vibe_ble_streaming(bool active,uint16_t handle);
+void vibe_ble_link_mode(bool active,uint16_t handle,bool standby,bool long_dual);
 /* Worker-only; bounded lock/pool wait shares one 30 ms voice / 50 ms control budget. */
 int vibe_ble_send_to(uint16_t handle,unsigned char type,const void *bytes,size_t length);
 /* Best-effort sideband reply; no lock/credit wait and no voice cursor. */
@@ -33,6 +33,8 @@ void vibe_ble_radio_ingress(bool enabled);
 /* These entry points share the LAN control-owner policy. */
 bool vibe_ble_generation_matches(uint16_t handle,uint32_t generation);
 uint32_t vibe_ble_generation(uint16_t handle);
-void vibe_receive_ble(uint16_t handle,uint32_t generation,const void *packet,size_t length);
+struct vibe_ble_ingress;
+/* Takes ownership even if the receive queue is full. */
+void vibe_receive_ble(uint16_t handle,uint32_t generation,struct vibe_ble_ingress *packet);
 void vibe_ble_disconnected(uint16_t handle);
 int vibe_discovery_json(char *buffer,size_t capacity,bool authorized,bool auth_checked,bool trusted);

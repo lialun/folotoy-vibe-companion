@@ -1,6 +1,12 @@
 import Foundation
 import Darwin
 
+// A receipt describes desktop state only. Device delivery is asynchronous.
+enum AgentReceipt:String {
+    case accepted, duplicate, suppressed, older, capacity, rejected, deferred
+    case alertsDisabled="alerts_disabled"
+}
+
 // Loopback-only, OS-assigned port, account-private endpoint file, rotated token.
 // The same universal executable runs a tiny hook helper without starting AppKit.
 final class AgentReceiver {
@@ -15,7 +21,16 @@ final class AgentReceiver {
     private let endpointFile:URL
     private let antigravityRoots:[URL]
     init(endpoint:URL=AgentReceiver.endpoint,antigravityRoots:[URL]=AntigravityTranscript.roots) { endpointFile=endpoint;self.antigravityRoots=antigravityRoots }
-    func start(quota:((AgentQuotaSample)->Void)?=nil,activity:((AgentQuotaActivity)->Void)?=nil,_ callback:@escaping(AgentEvent)->Void)throws {
+    func start(center:AgentCenter)throws {
+        try listen(quota:{ [weak center] in center?.quota.accept($0) ?? .rejected },
+                   activity:{ [weak center] in center?.quota.activity($0) },
+                   event:{ [weak center] in center?.accept($0) ?? .rejected })
+    }
+    func start(quota:((AgentQuotaSample)->Void)?=nil,_ callback:@escaping(AgentEvent)->Void)throws {
+        try listen(quota:{quota?($0);return .accepted},activity:{_ in},event:{callback($0);return .accepted})
+    }
+    private func listen(quota:@escaping(AgentQuotaSample)->AgentReceipt,activity:@escaping(AgentQuotaActivity)->Void,
+                        event callback:@escaping(AgentEvent)->AgentReceipt)throws {
         let fd=Darwin.socket(AF_INET,SOCK_DGRAM,0)
         guard fd>=0 else { throw failure() }
         var address=sockaddr_in();address.sin_len=UInt8(MemoryLayout<sockaddr_in>.size);address.sin_family=sa_family_t(AF_INET);address.sin_addr.s_addr=inet_addr("127.0.0.1")
@@ -31,21 +46,60 @@ final class AgentReceiver {
         let token=nonce
         let antigravity=AntigravityAlerts(queue:DispatchQueue(label:"vibe.agent.antigravity",qos:.utility),roots:antigravityRoots)
         let read=DispatchSource.makeReadSource(fileDescriptor:fd,queue:work)
-        read.setEventHandler {
+        read.setEventHandler { [weak self] in
             var bytes=[UInt8](repeating:0,count:Self.quotaMessageLimit+1)
             for _ in 0..<32 {
-                let count=Darwin.recv(fd,&bytes,bytes.count,0);if count<=0 { break }
-                guard count<=Self.quotaMessageLimit,let body=try? JSONSerialization.jsonObject(with:Data(bytes.prefix(count))) as? [String:Any],
-                      body["token"] as? String==token, count<=4096 || body["quota"] != nil else { continue }
-                if let object=body["antigravity"],let data=try? JSONSerialization.data(withJSONObject:object),let observation=try? JSONDecoder().decode(AntigravityStopObservation.self,from:data) {
-                    antigravity.enqueue(observation,deliver:callback)
+                var peer=sockaddr_in(),length=socklen_t(MemoryLayout<sockaddr_in>.size)
+                let count=withUnsafeMutablePointer(to:&peer) { pointer in
+                    pointer.withMemoryRebound(to:sockaddr.self,capacity:1) {
+                        Darwin.recvfrom(fd,&bytes,bytes.count,0,$0,&length)
+                    }
                 }
-                if let object=body["event"],let data=try? JSONSerialization.data(withJSONObject:object),let event=try? JSONDecoder().decode(AgentEvent.self,from:data) { DispatchQueue.main.async { callback(event) } }
-                if let object=body["quota"],let data=try? JSONSerialization.data(withJSONObject:object),let sample=try? JSONDecoder().decode(AgentQuotaSample.self,from:data) { DispatchQueue.main.async { quota?(sample) } }
-                if let object=body["activity"],let data=try? JSONSerialization.data(withJSONObject:object),let signal=try? JSONDecoder().decode(AgentQuotaActivity.self,from:data) { DispatchQueue.main.async { activity?(signal) } }
+                if count<=0 { break }
+                guard count<=Self.quotaMessageLimit,let body=try? JSONSerialization.jsonObject(with:Data(bytes.prefix(count))) as? [String:Any],
+                      body["token"] as? String==token, count<=4096 || body["quota"] != nil || body["submission"] != nil else { continue }
+                // Keep v4 probes compatible. Nest live submissions so an older receiver
+                // cannot silently publish them without supporting a receipt.
+                if let probe=body["probe"] as? String {
+                    guard peer.sin_addr.s_addr==inet_addr("127.0.0.1"),UUID(uuidString:probe) != nil else {continue}
+                    if let submission=body["submission"] as? [String:Any] {
+                        let event:AgentEvent?=Self.decode(submission["event"])
+                        let sample:AgentQuotaSample?=Self.decode(submission["quota"])
+                        DispatchQueue.main.async { [weak self, peer] in
+                            guard let self else{return}
+                            let result:AgentReceipt
+                            if let event,event.agent.isCustom {result=callback(event)}
+                            else if let sample,sample.agent.isCustom {result=quota(sample)}
+                            else {result = .rejected}
+                            // Hold the receiver until the reply is written to its socket.
+                            withExtendedLifetime(self) {Self.reply(probe+":"+result.rawValue,fd:fd,to:peer)}
+                        }
+                    } else {
+                        Self.reply(body["receipts"] as? Bool==true ? probe+":ready":probe,fd:fd,to:peer)
+                    }
+                    continue
+                }
+                if let observation:AntigravityStopObservation=Self.decode(body["antigravity"]) {
+                    antigravity.enqueue(observation) { _=callback($0) }
+                }
+                if let event:AgentEvent=Self.decode(body["event"]) { DispatchQueue.main.async { _=callback(event) } }
+                if let sample:AgentQuotaSample=Self.decode(body["quota"]) { DispatchQueue.main.async { _=quota(sample) } }
+                if let signal:AgentQuotaActivity=Self.decode(body["activity"]) { DispatchQueue.main.async { activity(signal) } }
             }
         }
         read.setCancelHandler{Darwin.close(fd)};source=read;read.resume()
+    }
+    private static func decode<T:Decodable>(_ object:Any?)->T? {
+        guard let object=object as? [String:Any],let data=try? JSONSerialization.data(withJSONObject:object) else{return nil}
+        return try? JSONDecoder().decode(T.self,from:data)
+    }
+    private static func reply(_ text:String,fd:Int32,to address:sockaddr_in) {
+        let bytes=Array(text.utf8)
+        _=withUnsafePointer(to:address) { pointer in
+            pointer.withMemoryRebound(to:sockaddr.self,capacity:1) {
+                Darwin.sendto(fd,bytes,bytes.count,0,$0,socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
     }
     private func failure()->NSError { NSError(domain:"VibeAgent",code:Int(errno),userInfo:[NSLocalizedDescriptionKey:"本地通知端口无法启动"]) }
     deinit {
@@ -57,12 +111,41 @@ final class AgentReceiver {
         return forwardMessage(["event":object],endpoint:endpoint)
     }
     static func forwardMessage(_ message:[String:Any],endpoint:URL=endpoint)->Bool {
-        let limit=message["quota"] != nil ? quotaMessageLimit:4096
-        guard let data=try? Data(contentsOf:endpoint),let body=try? JSONSerialization.jsonObject(with:data) as? [String:Any],let port=body["port"] as? Int,(1...65535).contains(port),let token=body["token"] as? String,token.count==64,
-              let packet=try? JSONSerialization.data(withJSONObject:message.merging(["token":token]){_,b in b}),packet.count<=limit else { return false }
-        let fd=Darwin.socket(AF_INET,SOCK_DGRAM,0);guard fd>=0 else { return false };defer{Darwin.close(fd)}
-        var address=sockaddr_in();address.sin_len=UInt8(MemoryLayout<sockaddr_in>.size);address.sin_family=sa_family_t(AF_INET);address.sin_addr.s_addr=inet_addr("127.0.0.1");address.sin_port=UInt16(port).bigEndian
-        return packet.withUnsafeBytes { bytes in withUnsafePointer(to:&address){$0.withMemoryRebound(to:sockaddr.self,capacity:1){sendto(fd,bytes.baseAddress,bytes.count,0,$0,socklen_t(MemoryLayout<sockaddr_in>.size))}} }==packet.count
+        send(message,endpoint:endpoint,probe:nil) == .sent
+    }
+    enum Response:Equatable {
+        case sent, ready, outdated, unavailable, processed(AgentReceipt)
+    }
+    static func request(_ submission:[String:Any]?=nil,endpoint:URL=endpoint)->Response {
+        let probe=UUID().uuidString
+        var body:[String:Any]=["probe":probe,"receipts":true]
+        body["submission"]=submission
+        return send(body,endpoint:endpoint,probe:probe)
+    }
+    private static func send(_ message:[String:Any],endpoint:URL,probe:String?)->Response {
+        let limit=message["quota"] != nil || message["submission"] != nil ? quotaMessageLimit:4096
+        guard let data=try? Data(contentsOf:endpoint),let body=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              let port=body["port"] as? Int,(1...65535).contains(port),let token=body["token"] as? String,token.count==64,
+              let packet=try? JSONSerialization.data(withJSONObject:message.merging(["token":token]){_,b in b}),packet.count<=limit else {return .unavailable}
+        let fd=Darwin.socket(AF_INET,SOCK_DGRAM,0);guard fd>=0 else{return .unavailable};defer{Darwin.close(fd)}
+        var address=sockaddr_in();address.sin_len=UInt8(MemoryLayout<sockaddr_in>.size);address.sin_family=sa_family_t(AF_INET)
+        address.sin_addr.s_addr=inet_addr("127.0.0.1");address.sin_port=UInt16(port).bigEndian
+        let connected=withUnsafePointer(to:&address) { pointer in
+            pointer.withMemoryRebound(to:sockaddr.self,capacity:1) {Darwin.connect(fd,$0,socklen_t(MemoryLayout<sockaddr_in>.size))}
+        }
+        guard connected==0,packet.withUnsafeBytes({ Darwin.send(fd,$0.baseAddress,$0.count,0) })==packet.count else{return .unavailable}
+        guard let probe else{return .sent}
+        var descriptor=pollfd(fd:fd,events:Int16(POLLIN),revents:0)
+        guard poll(&descriptor,1,400)>0 else{return .unavailable}
+        var bytes=[UInt8](repeating:0,count:96)
+        let count=Darwin.recv(fd,&bytes,bytes.count,MSG_DONTWAIT)
+        guard count>0 else{return .unavailable}
+        let response=String(decoding:bytes.prefix(count),as:UTF8.self)
+        if response==probe {return .outdated}
+        guard response.hasPrefix(probe+":") else{return .unavailable}
+        let status=String(response.dropFirst(probe.count+1))
+        if status=="ready" {return .ready}
+        return AgentReceipt(rawValue:status).map(Response.processed) ?? .unavailable
     }
     static func runHook(_ args:[String]) {
         let agent = args.first.flatMap(AgentID.init(rawValue:))

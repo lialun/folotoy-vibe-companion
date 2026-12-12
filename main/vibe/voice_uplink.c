@@ -15,8 +15,6 @@ static uint64_t next_service;
 static bool activity;
 static vibe_voice_mode_t wire_mode=V_VOICE_STREAM;
 static bool require_ready;
-/* The sole network worker owns this in-flight copy. */
-static uint8_t body[VIBE_VOICE_BODY];
 
 esp_err_t vibe_voice_uplink_init(vibe_voice_uplink_ports_t value) {
     if (!value.owner || !value.links || !value.send || !value.wake || !value.acquire || !value.release) return ESP_ERR_INVALID_ARG;
@@ -133,7 +131,7 @@ bool vibe_voice_uplink_can_overtake_control(void) {
     return acknowledged;
 }
 
-void vibe_voice_uplink_service(bool may_transmit) {
+void vibe_voice_uplink_service(bool may_transmit,uint8_t body[VIBE_VOICE_BODY]) {
     if (!mutex) return;
     uint64_t now=vibe_now();
     if (now<next_service) return;
@@ -151,7 +149,7 @@ void vibe_voice_uplink_service(bool may_transmit) {
         activity=active;
         if (ports.activity) ports.activity(active);
     }
-    if (!may_transmit || !receiver_ready) return;
+    if (!may_transmit || !receiver_ready || !body || !active) return;
 
     /* At most one send per leg per turn. Failed notifications back off instead
      * of consuming every loop while lwIP/control/credit events need service. */
@@ -171,7 +169,7 @@ void vibe_voice_uplink_service(bool may_transmit) {
         xSemaphoreGive(mutex);
         if (!ready) continue;
         int network_error=0;
-        vibe_voice_submission_t result=ports.send(mode,&ticket,body,sizeof(body),&network_error);
+        vibe_voice_submission_t result=ports.send(mode,&ticket,body,VIBE_VOICE_BODY,&network_error);
         xSemaphoreTake(mutex,portMAX_DELAY);
         expired=tx.expired;
         vibe_voice_tx_complete(&tx,&ticket,vibe_now(),result);

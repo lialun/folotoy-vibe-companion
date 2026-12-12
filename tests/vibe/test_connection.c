@@ -48,12 +48,15 @@ static bool v_legacy_computer;
 static vibe_quota_store_t v_quotas;
 static struct { bool ble_peer,provisioning,voice_feedback,peer,audio_ready,hotkey_ready,radio_pcm,voice_v2,voice_repair,voice_handshake,voice_interleave,audio_busy,computer_switch,switching;uint64_t switch_feedback_until;char notice[96];unsigned heartbeat_ms;uint64_t peer_seen_ms;char token[65];vibe_connection_request_t connection_request; vibe_agent_alert_t agent_alert; } v_status;
 static struct { bool recording,radio_active,screen_on;uint64_t last_activity_ms; } v_model;
-typedef struct { unsigned heartbeat;bool paired;char device[18]; } link_snapshot_t;
+static bool standby_test,fail_hello,fail_post,fail_ping;
+static uint32_t revision;
+static unsigned pings;
+typedef struct { unsigned heartbeat,revision;bool paired,standby;char device[18]; } link_snapshot_t;
 static bool locks[3];
 static void xSemaphoreTake(int lock,int wait) { (void)wait;assert(!locks[lock]);assert(!(lock==1 && locks[2]));locks[lock]=true; }
 static void xSemaphoreGive(int lock) { assert(locks[lock]);locks[lock]=false; }
 static uint64_t vibe_now(void) { return now_ms; }
-static link_snapshot_t link_snapshot(void) { return (link_snapshot_t){.heartbeat=5000,.paired=v_computers.count>0 || v_legacy_computer,.device="aabbccddeeff"}; }
+static link_snapshot_t link_snapshot(void) { return (link_snapshot_t){.heartbeat=5000,.standby=standby_test,.revision=revision,.paired=v_computers.count>0 || v_legacy_computer,.device="aabbccddeeff"}; }
 static size_t copy_text(char *to,const char *from,size_t cap) { size_t n=strlen(from);snprintf(to,cap,"%s",from);return n; }
 #ifdef strlcpy
 #undef strlcpy
@@ -61,12 +64,12 @@ static size_t copy_text(char *to,const char *from,size_t cap) { size_t n=strlen(
 #define strlcpy copy_text
 static bool vibe_json_depth_ok(const char *text,size_t n) { (void)text;return n>0; }
 static bool vibe_message_post_link_json(int queue,const char *text,size_t n,uint32_t generation) {
-    (void)queue;assert(n<sizeof(posted));memcpy(posted,text,n);posted[n]=0;posted_generation=generation;++post_count;return true;
+    (void)queue;assert(n<sizeof(posted));memcpy(posted,text,n);posted[n]=0;posted_generation=generation;++post_count;return !fail_post;
 }
-static void hello_to(const struct sockaddr_in *to,bool ble,bool auth,bool checked,bool trusted) {
+static bool hello_to(const struct sockaddr_in *to,bool ble,bool auth,bool checked,bool trusted) {
     hello_trusted=trusted;
     hello_checked=checked;
-    (void)to;(void)ble;(void)checked;hello_authorized=auth;++hello_count;
+    (void)to;(void)ble;(void)checked;hello_authorized=auth;++hello_count;return !fail_hello;
 }
 /* Cryptographic hash is supplied by mbedTLS on target; this mock tests approval gating, not SHA-256. */
 static bool vibe_connection_approved(const char *token,const char *client,const char *request) {
@@ -74,12 +77,19 @@ static bool vibe_connection_approved(const char *token,const char *client,const 
     return v_status.connection_request.phase==V_CONNECT_ACCEPTED && vibe_connect_matches(&v_status.connection_request,client,request,token);
 }
 typedef struct { int type; } vibe_msg_t;
-enum { V_MSG_CONNECTION_CHANGED };
-static int xQueueSend(int queue,const vibe_msg_t *message,int wait) { (void)queue;(void)message;(void)wait;return 1; }
+enum { V_MSG_CONNECTION_CHANGED,V_MSG_AGENT_PENDING };
+static unsigned alert_wakes;
+static int xQueueSend(int queue,const vibe_msg_t *message,int wait) {
+    assert(queue==v_queue && !wait);
+    if (message->type==V_MSG_AGENT_PENDING) {assert(!locks[1] && !locks[2]);++alert_wakes;}
+    return 1;
+}
 static int vibe_ble_send_to(uint16_t handle,unsigned char type,const void *bytes,size_t n) {
+    if (type==4) {assert(!n && !locks[1] && !locks[2]);++pings;return fail_ping?-1:0;}
     (void)handle;(void)type;assert(n<sizeof(reply));memcpy(reply,bytes,n);reply[n]=0;return 0;
 }
 static ssize_t capture_send(int fd,const void *bytes,size_t n,int flags,const struct sockaddr *from,socklen_t size) {
+    if (n==1) {assert(*(const uint8_t *)bytes==4 && !locks[1] && !locks[2]);++pings;return fail_ping?-1:1;}
     (void)fd;(void)flags;(void)from;(void)size;assert(n-1<sizeof(reply));memcpy(reply,(const char *)bytes+1,n-1);reply[n-1]=0;return (ssize_t)n;
 }
 static unsigned media_count;
@@ -108,13 +118,14 @@ static void receive(unsigned type,const char *json,struct sockaddr_in from,bool 
     unsigned char packet[1537];size_t n=strlen(json);assert(n<sizeof(packet));packet[0]=type;memcpy(packet+1,json,n);process_packet(packet,n+1,&from,ble);
 }
 static void reset(bool bound) {
+    status_pair=(vibe_status_pair_t){0};standby_test=fail_hello=fail_post=fail_ping=false;pings=revision=0;
     memset(&peer,0,sizeof(peer));memset(&ble_peer,0,sizeof(ble_peer));memset(&v_status,0,sizeof(v_status));
     if (bound) memset(v_status.token,'a',64);
     v_computers=(vibe_trusted_computers_t){0};v_legacy_computer=bound;
     ble_owner=false;prefer_ble=false;owner_seen=wifi_seen=ble_seen=0;owner_generation=1;owner_client[0]=0;post_count=hello_count=0;v_model.recording=false;
     release_generation=0;release_after_send=false;last_sent_ms=0;
     memset(&computer_switch,0,sizeof(computer_switch));voice_streaming=false;test_keys_held=false;
-    memset(&v_model,0,sizeof(v_model));connection_changes=0;
+    memset(&v_model,0,sizeof(v_model));connection_changes=0;alert_wakes=0;
 }
 static void test_quick_switch(void) {
     struct sockaddr_in a=endpoint(0xc0a80102,51001),b=endpoint(0xc0a80103,51002),intruder=endpoint(0xc0a80104,51003);
@@ -180,7 +191,7 @@ static void test_notification_id_compatibility(void) {
             const char *id=ids[(first+i)%3];reply[0]=0;
             snprintf(body,sizeof(body),"{\"type\":\"agent.notify\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"id\":\"%s\",\"agent\":\"codex\",\"kind\":\"completed\",\"ttl_ms\":120000,\"expires\":4102444800}",client,token,id);
             receive(2,body,from,i%2);
-            assert(strstr(reply,"accepted") && strstr(reply,id)); /* Echo the sender's spelling. */
+            assert(alert_wakes==1 && strstr(reply,"accepted") && strstr(reply,id)); /* Echo the sender's spelling. */
             assert(v_status.agent_alert.count==(i?0U:1U) && !owner_client[0] && !post_count);
             if(!i) {assert(vibe_agent_tick(&v_status.agent_alert,now_ms,false));assert(vibe_agent_dismiss(&v_status.agent_alert));}
             else assert(!vibe_agent_tick(&v_status.agent_alert,now_ms,false)); /* No duplicate chime after dismissal. */
@@ -207,12 +218,13 @@ static void test_notification_observers(void) {
     snprintf(body,sizeof(body),"{\"type\":\"agent.notify\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"id\":\"44444444-4444-4444-4444-444444444444\",\"agent\":\"codex\",\"kind\":\"completed\",\"computerLabel\":\"Work Mac\",\"ttl_ms\":120000,\"expires\":4102444800}",b_id,b_token);
     v_model.recording=true;receive(2,body,b,false);assert(!v_status.agent_alert.count);v_model.recording=false;
     voice_streaming=true;receive(2,body,b,true);assert(!v_status.agent_alert.count);voice_streaming=false;
-    receive(2,body,b,false);assert(v_status.agent_alert.count==1 && !strcmp(v_status.agent_alert.items[0].computer_name,"Work Mac"));
+    assert(alert_wakes==0);receive(2,body,b,false);assert(v_status.agent_alert.count==1 && !strcmp(v_status.agent_alert.items[0].computer_name,"Work Mac"));
     assert(owner_generation==owner && owner_seen==seen && post_count==posts && peer.sin_port==a.sin_port);
     assert(strstr(reply,"accepted"));receive(2,body,b,true);assert(v_status.agent_alert.count==1);
     assert(vibe_trusted_configure(&v_computers,b_id,"Office","Office",false));receive(2,body,b,false);assert(strstr(reply,"disabled"));
     assert(vibe_trusted_remove(&v_computers,b_id));receive(2,body,b,false);assert(strstr(reply,"untrusted"));
     assert(owner_generation==owner && owner_seen==seen && peer.sin_port==a.sin_port);
+    assert(alert_wakes==1); /* No second wake for duplicates, disabled or revoked sources. */
     /* Absolute expiry caps a deferred event instead of renewing its age at
      * every retry, even when clocks differ slightly. */
     const char *sample="{\"id\":\"55555555-5555-5555-5555-555555555555\",\"agent\":\"claude\",\"kind\":\"approval\",\"ttl_ms\":120000,\"expires\":1800000002}";
@@ -223,7 +235,67 @@ static void test_notification_observers(void) {
     cJSON_ReplaceItemInObject(o,"ttl_ms",cJSON_CreateNumber(120001));
     assert(!vibe_agent_notification(&alerts,o,&v_computers.entries[0],100,1800000000));cJSON_Delete(o);
 }
+static void test_standby_status(void) {
+    const char *client="11111111-1111-1111-1111-111111111111";
+    char key[65];memset(key,'a',64);key[64]=0;
+    const struct sockaddr_in wifi=endpoint(0xc0a80102,51001),ble=endpoint(0x7f000001,1);
+    const char *format="{\"role\":\"pc\",\"type\":\"pc.status\",\"client\":\"%s\",\"device\":\"aabbccddeeff\","
+        "\"token\":\"%s\",\"primaryTransport\":\"wifi\",\"epoch\":%u,\"tz\":480,\"idleHeartbeat\":10,"
+        "\"audioReady\":true,\"hotkeyReady\":true,\"computerSwitch\":true,\"radioFormats\":3,"
+        "\"voiceV2\":1,\"voiceRepair\":1,\"voiceReady\":1,\"voiceInterleave\":1,\"voiceFeedback\":1}";
+    char status[600];
+    for (int first_ble=0;first_ble<2;first_ble++) {
+        reset(false);assert(vibe_trusted_put(&v_computers,client,key));
+        now_ms=10000;
+        snprintf(status,sizeof(status),format,client,key,1800000000u);
+        receive(3,status,wifi,false);receive(3,status,ble,true);
+        assert(ble_owner && hello_count==2 && post_count==2 && !pings);
+        standby_test=true;post_count=hello_count=0;
+        for (unsigned i=0;i<1800;i++) {
+            now_ms+=1800;
+            snprintf(status,sizeof(status),format,client,key,1800000002u+2*i);
+            receive(3,status,first_ble?ble:wifi,first_ble);
+            now_ms+=200;
+            receive(3,status,first_ble?wifi:ble,!first_ble);
+            assert(last_sent_ms==now_ms && owner_seen==now_ms && post_count==i+1);
+            assert(wifi_seen>=now_ms-200 && ble_seen>=now_ms-200);
+            assert(!vibe_peer_heartbeat_due(now_ms,last_sent_ms,owner_seen,true,10000));
+        }
+        assert(hello_count==2400 && pings==1200 && post_count==1800);
+    }
+    /* Never compact a changed status, old epoch, new endpoint or failed submission. */
+    for (unsigned change=0;change<12;change++) {
+        now_ms+=1000;
+        snprintf(status,sizeof(status),format,client,key,1800100000u+change);
+        fail_post=change==0;fail_hello=change==1;
+        receive(3,status,wifi,false);
+        fail_post=fail_hello=false;
+        unsigned posts=post_count,full=hello_count,shorts=pings;
+        struct sockaddr_in from=ble;
+        if (change==2) memcpy(strstr(status,"\"tz\":480")+5,"420",3);
+        if (change==3) memcpy(strstr(status,"\"audioReady\":true")+13,"null",4);
+        if (change==4) ++revision;
+        if (change==5) ++owner_generation;
+        if (change==6) now_ms+=751;
+        if (change==7) standby_test=false;
+        if (change==8) memcpy(strstr(status,"\"voiceFeedback\":1")+16,"0",1);
+        if (change==9) from.sin_port=htons(2);
+        if (change==10) {ble_seen=now_ms-5000;}
+        if (change==11) *strstr(status,"18001000")='2';
+        receive(3,status,from,true);standby_test=true;
+        assert(post_count==posts+1 && hello_count==full+1 && pings==shorts);
+    }
+    /* Failed short delivery falls back to a full reply, without another UI post. */
+    now_ms+=1000;receive(3,status,wifi,false);receive(3,status,ble,true);
+    now_ms+=1000;receive(3,status,wifi,false);
+    unsigned posts=post_count,full=hello_count,shorts=pings;
+    fail_ping=true;receive(3,status,ble,true);
+    assert(hello_count==full+1 && post_count==posts && pings==shorts+1);
+    reset(false);now_ms=10000;
+    puts("Standby: 1800 dual-link rounds in either order, 1800 controller posts, 2400 hellos, 1200 pings, fallback PASS");
+}
 int main(void) {
+    test_standby_status();
     test_notification_observers();
     struct sockaddr_in a=endpoint(0xc0a80102,51001),b=endpoint(0xc0a80103,51002),ble=endpoint(0x7f000001,1);
     const char *client="11111111-1111-1111-1111-111111111111",*request="22222222-2222-2222-2222-222222222222";

@@ -27,6 +27,20 @@ int xQueueSend(QueueHandle_t queue,const void *message,unsigned timeout) {
     if (full) return 0;
     queued=*(const vibe_msg_t *)message;return pdTRUE;
 }
+static vibe_ble_ingress_t *assemble(const uint8_t *bytes,size_t n) {
+    uint8_t frame[7+VIBE_BLE_PACKET_MAX]={0x56,2,3,(uint8_t)n,(uint8_t)(n>>8)};
+    assert(n<=VIBE_BLE_PACKET_MAX);
+    memcpy(frame+7,bytes,n);
+    vibe_ble_frame_t state={0};
+    return vibe_ble_frame_feed(&state,frame,n+7,1000);
+}
+static bool post(QueueHandle_t queue,uint16_t handle,uint32_t generation,const void *bytes,size_t length) {
+    if (length>VIBE_BLE_PACKET_MAX) return false;
+    vibe_ble_ingress_t *packet=assemble(bytes,length);
+    bool accepted=vibe_ble_ingress_take(queue,handle,generation,packet);
+    if (accepted) assert(queued_ble==packet);
+    return accepted;
+}
 int main(void) {
     /* Twelve key slots no longer permanently consume about 18 KiB of JSON RAM. */
     assert(sizeof(vibe_msg_t)<=24);
@@ -56,21 +70,26 @@ int main(void) {
     vibe_msg_t key={.type=V_MSG_KEY,.json=(void *)1};vibe_message_release(&key);
     assert(key.json==(void *)1 && !allocations);
     uint8_t ble[]={2,'{','}'};
-    assert(vibe_ble_ingress_post((void *)2,7,42,ble,sizeof(ble)) && allocations==1);
+    assert(post((void *)2,7,42,ble,sizeof(ble)) && allocations==1);
     ble[1]='X';vibe_ble_ingress_t *rx=queued_ble;
     assert(rx->handle==7 && rx->generation==42 && rx->length==3 && rx->bytes[1]=='{');release(rx);assert(!allocations);
-    full=true;assert(!vibe_ble_ingress_post((void *)2,7,42,ble,sizeof(ble)) && !allocations);full=false;
-    fail_allocate=true;assert(!vibe_ble_ingress_post((void *)2,7,42,ble,sizeof(ble)) && !allocations);fail_allocate=false;
-    assert(!vibe_ble_ingress_post(NULL,7,42,ble,sizeof(ble)));
-    assert(!vibe_ble_ingress_post((void *)2,UINT16_MAX,42,ble,sizeof(ble)));
-    assert(!vibe_ble_ingress_post((void *)2,7,42,ble,1));
-    assert(!vibe_ble_ingress_post((void *)2,7,42,maximum,VIBE_JSON_MAX+2));
-    ble[0]=1;assert(!vibe_ble_ingress_post((void *)2,7,42,ble,sizeof(ble)));
+    full=true;assert(!post((void *)2,7,42,ble,sizeof(ble)) && !allocations);full=false;
+    fail_allocate=true;assert(!post((void *)2,7,42,ble,sizeof(ble)) && !allocations);fail_allocate=false;
+    assert(!post(NULL,7,42,ble,sizeof(ble)));
+    assert(!post((void *)2,UINT16_MAX,42,ble,sizeof(ble)));
+    assert(!post((void *)2,7,42,ble,1));
+    assert(!post((void *)2,7,42,maximum,VIBE_JSON_MAX+2));
+    assert(!allocations);
+    uint8_t radio[818]={5};
+    assert(post((void *)2,7,42,radio,sizeof(radio)) && allocations==1);
+    release(queued_ble);assert(!allocations);
+    full=true;assert(!post((void *)2,7,42,radio,sizeof(radio)) && !allocations);full=false;
+    ble[0]=1;assert(!post((void *)2,7,42,ble,sizeof(ble)));
     uint8_t feedback[V_VOICE_FEEDBACK_BYTES]={V_VOICE_FEEDBACK_TYPE,1};
-    assert(vibe_ble_ingress_post((void *)2,7,42,feedback,sizeof(feedback)) && allocations==1);
+    assert(post((void *)2,7,42,feedback,sizeof(feedback)) && allocations==1);
     rx=queued_ble;assert(rx->length==sizeof(feedback) && rx->bytes[0]==V_VOICE_FEEDBACK_TYPE);release(rx);
-    assert(!vibe_ble_ingress_post((void *)2,7,42,feedback,sizeof(feedback)-1) && !allocations);
-    full=true;assert(!vibe_ble_ingress_post((void *)2,7,42,feedback,sizeof(feedback)) && !allocations);full=false;
+    assert(!post((void *)2,7,42,feedback,sizeof(feedback)-1) && !allocations);
+    full=true;assert(!post((void *)2,7,42,feedback,sizeof(feedback)) && !allocations);full=false;
     assert(vibe_ble_ingress_disconnect((void *)2,7) && allocations==1);
     rx=queued_ble;assert(rx->length==0 && rx->handle==7);release(rx);
     full=true;assert(!vibe_ble_ingress_disconnect((void *)2,7) && !allocations);full=false;
@@ -91,6 +110,6 @@ int main(void) {
     assert(!vibe_outbound_take(NULL,owned,7,V_DELIVERY_BOTH) && !allocations);
     owned=allocate(1);owned[0]=0;
     assert(!vibe_outbound_take((void *)3,owned,7,V_DELIVERY_BOTH) && !allocations);
-    puts("BLE callback ingress: deferred copy, source, bounds, full queue and allocation rollback PASS");
+    puts("BLE callback ingress: ownership transfer, source, bounds, full queue and allocation rollback PASS");
     puts("Compact message queue: ownership, bounds, full queue and allocation failure PASS");
 }

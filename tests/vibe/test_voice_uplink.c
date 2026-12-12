@@ -12,6 +12,7 @@ static pthread_mutex_t barrier_lock=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t barrier=PTHREAD_COND_INITIALIZER;
 static atomic_uint_fast64_t clock_ms=1000;
 static uint32_t owner=7;
+static uint8_t scratch[VIBE_VOICE_BODY];
 static unsigned live_links=3, sends[2], allocations, wakes;
 static bool hold_ble, entered_ble, fail_ble, fail_wifi, fail_memory,partial_ble;
 static bool power_active;
@@ -87,7 +88,7 @@ static void enqueue(uint64_t session,uint32_t sequence) {
     assert(vibe_voice_encode(session,sequence,block,sizeof(block),frame,sizeof(frame))==sizeof(frame));
     assert(!vibe_send_voice(frame,sizeof(frame),owner));
 }
-static void *service_thread(void *unused) {(void)unused;vibe_voice_uplink_service(true);return NULL;}
+static void *service_thread(void *unused) {(void)unused;vibe_voice_uplink_service(true,scratch);return NULL;}
 
 int main(void) {
     assert(vibe_voice_uplink_init((vibe_voice_uplink_ports_t){0})==ESP_ERR_INVALID_ARG);
@@ -95,7 +96,7 @@ int main(void) {
     assert(!vibe_voice_begin(1,owner,(vibe_voice_mode_t)99,false,false) && allocations==0);
     assert(vibe_voice_begin(1,owner,V_VOICE_STREAM,false,true)==V_VOICE_TX_SLOTS && allocations==1);
     enqueue(1,0);
-    vibe_voice_uplink_service(true);
+    vibe_voice_uplink_service(true,scratch);
     assert(sends[0]==0 && sends[1]==0 && tx.slots[0].pending==3 && power_active);
     assert(!vibe_voice_uplink_is_ready(1,owner) && !vibe_voice_uplink_can_overtake_control());
     vibe_voice_uplink_ready(2,owner);assert(!vibe_voice_uplink_is_ready(1,owner));
@@ -117,47 +118,47 @@ int main(void) {
     assert(!pthread_join(thread,NULL));
     assert(tx.session==2 && tx.sent[1]==0 && tx.slots[0].pending==3);
     assert(power_active && power_starts==1 && !power_stops); /* Replacement reuses the lease. */
-    unsigned before_ready=sends[0]+sends[1];clock_ms+=20;vibe_voice_uplink_service(true);
+    unsigned before_ready=sends[0]+sends[1];clock_ms+=20;vibe_voice_uplink_service(true,scratch);
     assert(sends[0]+sends[1]==before_ready && tx.slots[0].pending==3);
     vibe_voice_uplink_ready(2,owner);
     fail_wifi=true;fail_ble=false;clock_ms+=20;
-    vibe_voice_uplink_service(true);
+    vibe_voice_uplink_service(true,scratch);
     assert(tx.sent[1]==1 && tx.sent[0]==0 && tx.slots[0].pending==1);
     unsigned sent=sends[0];
-    vibe_voice_uplink_service(true);assert(sends[0]==sent);
-    fail_wifi=false;clock_ms+=20;vibe_voice_uplink_service(true);
+    vibe_voice_uplink_service(true,scratch);assert(sends[0]==sent);
+    fail_wifi=false;clock_ms+=20;vibe_voice_uplink_service(true,scratch);
     assert(tx.sent[0]==1 && !vibe_voice_tx_pending(&tx));
     vibe_voice_uplink_cancel(1,owner);
     assert(!vibe_voice_uplink_cancelled(2,owner));
     live_links=V_VOICE_BLE;partial_ble=true;enqueue(2,1);
-    clock_ms+=20;vibe_voice_uplink_service(true);
+    clock_ms+=20;vibe_voice_uplink_service(true,scratch);
     assert(tx.leased==V_VOICE_BLE);
     vibe_voice_uplink_cancel(2,owner);
     assert(vibe_voice_uplink_cancelled(2,owner) && !tx.leased && !vibe_voice_tx_pending(&tx) && !vibe_voice_uplink_can_overtake_control());
-    clock_ms+=20;vibe_voice_uplink_service(false);
+    clock_ms+=20;vibe_voice_uplink_service(false,scratch);
     assert(!power_active && power_stops==1); /* Cleanup is independent of media permission. */
     partial_ble=false;live_links=3;
     vibe_voice_counters_t counters=vibe_voice_counters();
     assert(counters.wifi_oom==1 && counters.wifi_error==ENOMEM && counters.ble>=1);
-    vibe_voice_end(2,owner);clock_ms+=601;vibe_voice_uplink_service(true);
+    vibe_voice_end(2,owner);clock_ms+=601;vibe_voice_uplink_service(true,scratch);
     assert(!allocations && !tx.slots && vibe_voice_uplink_wait(30000)==30000);
     fail_memory=true;assert(!vibe_voice_begin(3,owner,V_VOICE_STREAM,false,false) && !allocations);
     fail_memory=false;assert(vibe_voice_begin(3,owner,V_VOICE_LEGACY,false,false)==V_VOICE_TX_SLOTS);
     enqueue(3,0);
-    unsigned ble_before=sends[1];clock_ms+=20;vibe_voice_uplink_service(true);
+    unsigned ble_before=sends[1];clock_ms+=20;vibe_voice_uplink_service(true,scratch);
     assert(wire_mode==V_VOICE_LEGACY && sends[1]==ble_before && tx.sent[0]==1);
-    owner=8;clock_ms+=20;vibe_voice_uplink_service(true);
+    owner=8;clock_ms+=20;vibe_voice_uplink_service(true,scratch);
     assert(!allocations && wakes>0 && !power_active && power_starts==power_stops);
     for(unsigned cycle=0;cycle<100;cycle++) {
         uint64_t session=100+cycle;
         assert(vibe_voice_begin(session,owner,V_VOICE_STREAM,false,false)==V_VOICE_TX_SLOTS);
         unsigned sent_before=sends[0]+sends[1];
-        clock_ms+=20;vibe_voice_uplink_service(false);
+        clock_ms+=20;vibe_voice_uplink_service(false,scratch);
         assert(power_active && sends[0]+sends[1]==sent_before); /* Preparing is already performance-sensitive. */
         vibe_voice_end(session,owner);
-        clock_ms+=V_VOICE_RETAIN_MS-1;vibe_voice_uplink_service(false);
+        clock_ms+=V_VOICE_RETAIN_MS-1;vibe_voice_uplink_service(false,scratch);
         assert(power_active && tx.slots); /* Tail repair keeps the same lease. */
-        clock_ms+=20;vibe_voice_uplink_service(false);
+        clock_ms+=20;vibe_voice_uplink_service(false,scratch);
         assert(!power_active && !tx.slots && !allocations && power_starts==power_stops);
     }
     /* A stack call may yield while capture publishes a newer block. The BLE
@@ -167,15 +168,15 @@ int main(void) {
         capture_session=500+2*i+failed;capture_delay_ms=delays[i];
         assert(vibe_voice_begin(capture_session,owner,V_VOICE_STREAM,false,false)==V_VOICE_TX_SLOTS);
         enqueue(capture_session,0);capture_during_wifi=true;fail_wifi=failed;
-        ble_sequence=UINT32_MAX;clock_ms+=20;vibe_voice_uplink_service(true);
+        ble_sequence=UINT32_MAX;clock_ms+=20;vibe_voice_uplink_service(true,scratch);
         assert(!capture_during_wifi && ble_sequence!=UINT32_MAX);
         /* The new block is either already delivered or still eligible; a
          * timestamp from before the Wi-Fi call cannot expire its BLE copy. */
         assert(ble_sequence==1 || (tx.slots[1].pending&V_VOICE_BLE));
-        clock_ms+=20;vibe_voice_uplink_service(true);
+        clock_ms+=20;vibe_voice_uplink_service(true,scratch);
         assert(ble_sequence==1 && !(tx.slots[1].pending&V_VOICE_BLE));
         vibe_voice_end(capture_session,owner);clock_ms+=V_VOICE_RETAIN_MS+1;
-        vibe_voice_uplink_service(false);
+        vibe_voice_uplink_service(false,scratch);
         assert(!allocations && !power_active && power_starts==power_stops);
     }
     puts("Production uplink: capture isolation, per-carrier clock freshness, lock ownership, replacement, backoff and bounded performance lifetime PASS");

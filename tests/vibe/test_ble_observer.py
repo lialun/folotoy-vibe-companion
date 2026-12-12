@@ -14,7 +14,7 @@ fixture=r'''
 #define BLE_HS_CONN_HANDLE_NONE UINT16_MAX
 struct ble_npl_event {int unused;};
 static bool ready=true;
-static atomic_uint streaming_peer=UINT16_MAX;
+static atomic_uint link_intent=UINT16_MAX;
 static struct {uint16_t handle;vibe_ble_parameters_t parameters;} links[2];
 static uint64_t now=1000;
 static unsigned schedules;
@@ -25,17 +25,25 @@ main=r'''
 int main(void) {
  links[0].handle=1;links[1].handle=2;
  vibe_ble_parameters_start(&links[0].parameters,0);vibe_ble_parameters_start(&links[1].parameters,0);
- atomic_store(&streaming_peer,1);streaming_update_event(NULL);
+ atomic_store(&link_intent,vibe_ble_intent(true,1,false,false));streaming_update_event(NULL);
  assert(links[0].parameters.streaming && !links[1].parameters.streaming);
  assert(vibe_ble_parameters_due(&links[0].parameters,1001,24,0,600));
  assert(!vibe_ble_parameters_due(&links[1].parameters,1001,24,0,600));
  vibe_ble_parameters_observe(&links[0].parameters,1002,0,600);
  /* A handover moves streaming intent, not both links into audio mode. */
- now=2000;atomic_store(&streaming_peer,2);streaming_update_event(NULL);
+ now=2000;atomic_store(&link_intent,vibe_ble_intent(true,2,false,false));streaming_update_event(NULL);
  assert(!links[0].parameters.streaming && links[1].parameters.streaming);
  /* Retiring the final audio tail leaves both notification links idle. */
- now=4000;atomic_store(&streaming_peer,UINT16_MAX);streaming_update_event(NULL);
+ now=4000;atomic_store(&link_intent,UINT16_MAX);streaming_update_event(NULL);
  assert(!links[0].parameters.streaming && !links[1].parameters.streaming && schedules==3);
+ atomic_store(&link_intent,vibe_ble_intent(false,1,true,false));streaming_update_event(NULL);
+ assert(links[0].parameters.standby && links[1].parameters.standby);
+ atomic_store(&link_intent,vibe_ble_intent(true,1,false,false));streaming_update_event(NULL);
+ assert(links[0].parameters.streaming && !links[0].parameters.standby && !links[1].parameters.streaming);
+ atomic_store(&link_intent,vibe_ble_intent(false,2,true,true));streaming_update_event(NULL);
+ assert(links[0].parameters.standby==V_BLE_BLANK && links[1].parameters.standby==V_BLE_QUIET_DUAL);
+ assert(vibe_ble_interval_min(&links[1].parameters)==36 && vibe_ble_interval_max(&links[1].parameters)==48);
+ assert(vibe_ble_interval_max(&links[0].parameters)==36);
  puts("BLE observer: production callback scopes audio mode to the current peer across handover and tail completion PASS");
 }
 '''

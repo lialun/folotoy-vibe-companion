@@ -72,7 +72,7 @@ unsigned vibe_model_wait_ms(const vibe_model_t *m, uint64_t now) {
 }
 unsigned vibe_model_tick(vibe_model_t *m, uint64_t now) {
     unsigned actions=0;
-    if(m->page!=V_HOME || !m->screen_on || m->recording || m->timer!=V_TIMER_READY || m->radio_active || m->info_blocked) m->info_rotated_ms=now;
+    if(m->page!=V_HOME || !m->screen_on || m->recording || m->timer!=V_TIMER_READY || m->radio_active || m->info_blocked || m->alert_visible) m->info_rotated_ms=now;
     else if(m->info_pages && now>=(m->info_rotated_ms>m->last_activity_ms?m->info_rotated_ms:m->last_activity_ms)+8000) {
         m->weather_page=(m->weather_page+1)%m->info_pages;m->info_rotated_ms=now;
     }
@@ -88,7 +88,10 @@ unsigned vibe_model_tick(vibe_model_t *m, uint64_t now) {
     if (m->alarm_pending && !m->recording && m->page != V_PROVISION) {
         m->alarm_pending=false; actions|=V_ALARM;
     }
-    if (!m->recording && !vibe_model_completion_visible(m,now) && m->screen_seconds && now-m->last_activity_ms >= m->screen_seconds*1000ULL)
+    /* An alert borrows the display for its own lifetime. Only user activity
+     * or another real wake reason extends the underlying screen deadline. */
+    if (m->alert_visible) m->screen_on=true;
+    else if (!m->recording && !vibe_model_completion_visible(m,now) && m->screen_seconds && now-m->last_activity_ms >= m->screen_seconds*1000ULL)
         m->screen_on=false;
     return actions;
 }

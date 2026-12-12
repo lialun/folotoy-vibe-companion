@@ -27,12 +27,13 @@ static inline size_t vibe_voice_datagram(unsigned type,const uint8_t *body,size_
     if (!body || !out || length!=VIBE_VOICE_BODY) return 0;
     if (type==VIBE_VOICE_TYPE) {
         if (capacity<VIBE_VOICE_BODY+1) return 0;
-        out[0]=VIBE_VOICE_TYPE;memcpy(out+1,body,length);
+        out[0]=VIBE_VOICE_TYPE;
+        if (out+1!=body) memmove(out+1,body,length);
         return length+1;
     }
     if (type==1 && capacity>=ADPCM_BLOCK_BYTES+3) {
         out[0]=1;out[1]=body[8];out[2]=0x80;
-        memcpy(out+3,body+VIBE_VOICE_HEADER,ADPCM_BLOCK_BYTES);
+        memmove(out+3,body+VIBE_VOICE_HEADER,ADPCM_BLOCK_BYTES);
         return ADPCM_BLOCK_BYTES+3;
     }
     return 0;

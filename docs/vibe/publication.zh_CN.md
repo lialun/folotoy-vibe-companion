@@ -1,41 +1,20 @@
 [English](publication.md) · **简体中文**
 
-# v1.0.4 发布素材
+# v1.1.0 发布素材
 
 本文件集中维护发布文案、图片与表述边界。线上发布状态以 GitHub Release 和固件网站的实际页面为准。
 
-## 主定位
+## Vibe 伴侣 · Mac 语音输入与 AI 任务提醒
 
-**语音输入、Agent 提醒、额度管理，多台电脑快捷切换。**
+[GitHub 发布说明](release-notes.zh_CN.md) · [社区介绍、操作步骤与更新日志](community-copy.zh_CN.md)
 
-按键说话，接收 Agent 提醒，集中查看额度；多台 Mac 快捷切换。
+玩法 2174 的列表封面宽约 100 像素。以下五张为 1086 × 1448 功能插画，按顺序使用，第一张为封面。
 
-介绍顺序：语音输入 → Agent 提醒 → Agent 额度管理 → 多电脑切换。双链路互补作为连接能力说明，番茄钟、天气和收音机作为配套能力。
-
-## 可直接使用的文案
-
-| 用途 | 建议内容 |
-| --- | --- |
-| GitHub Release 标题 | `v1.0.4` |
-| GitHub Release 开场 | 语音输入、Agent 提醒、额度管理，多台电脑快捷切换。 |
-| 固件网站标题 | Vibe 伴侣 · 语音输入与 Agent 助手 |
-| 固件网站一句话简介 | 语音输入、Agent 提醒与额度管理，多台 Mac 快捷切换。 |
-
-- [GitHub Release 完整说明](release-notes.zh_CN.md)：本次新增、升级注意事项和源码构建方式。
-- [固件网站完整文案](community-copy.zh_CN.md)：分别提供玩法介绍、使用说明和本次更新日志，发布时应放入对应独立字段。
-- [英文 Release 说明](release-notes.md)与[英文网站文案](community-copy.md)。
-
-## 发布图片
-
-建议用第一张作为封面，第二张作为详情页配图。两张均为 1200 × 1600、3:4 竖图，沿用项目现有品牌色与图形风格；属于功能示意图，不是真机截图，额度数值是示例。图片仅用于文档／发布页，不进入固件。
-
-![多电脑、双链路与额度展示](../../assets/brand/vibe-companion-core-features-v104.png)
-
-[封面可编辑 SVG](../../assets/brand/vibe-companion-core-features-v104.svg)
-
-![双链路在不同网络状态下的工作方式](../../assets/brand/vibe-companion-dual-link-v104.png)
-
-[双链路图可编辑 SVG](../../assets/brand/vibe-companion-dual-link-v104.svg)
+<img src="../../assets/brand/v110/1-voice.png" width="100" alt="语音输入">
+<img src="../../assets/brand/v110/2-alerts.png" width="100" alt="任务提醒">
+<img src="../../assets/brand/v110/3-quota.png" width="100" alt="额度">
+<img src="../../assets/brand/v110/4-switch.png" width="100" alt="切换电脑">
+<img src="../../assets/brand/v110/5-dual.png" width="100" alt="双路语音">
 
 ## 表述边界
 
@@ -44,9 +23,3 @@
 - Codex、Antigravity、OpenCode Go、DeepSeek Harness 的独立定时查询需原有登录和对应服务就绪。Claude Code 随使用更新；不能写成所有 Agent 装好就能独立轮询。
 - 额度是来源实际提供的剩余信息，不是用本地 token 消耗推算的额度。不同币种分别展示。
 - 升级插件后可能需要重载服务。已有自定义 Agent 适配器需应用新版接入提示词，不会随伴侣更新被自动改写。
-
-## 本轮验收记录
-
-最终固件候选 `af1dd1d0…` 已通过完整构建门禁及真机 4 个 Agent × 每个 16 项的两轮接收、更新，64 个分段零拒收，统计读取零超时；纯蓝牙电台列表读取及 60 秒稳定窗口通过。这里只描述指定范围，不能改写为所有负载、所有平台或长期音频并发均已验收。Intel 通用构建通过，本轮无 Intel 实机；真实音频并发与最终屏幕目视验收仍未覆盖。
-
-正式发布从已审阅源码通过 `v1.0.4` 标签流程生成版本号为 `1.0.4` 的正式资产；重新构建产物与验收候选的身份分别记录。使用时必须同时安装最新版设备固件，并将各台 Mac 的桌面端升级至最新版。

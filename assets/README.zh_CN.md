@@ -138,3 +138,7 @@ bash tools/render_readme.sh
 ## 原生 Agent 适配参考
 
 Cursor 与 Kimi 额度／认证模块改编自 MIT 许可的 [CodexBar](https://github.com/steipete/CodexBar/tree/d4cbf1187d37fa947095c7ae920ceca71081dca0)与 [AgentMeter](https://github.com/fdtorres1/AgentMeter/tree/34688430cc1fa430607246357fa7c175f5440f99)。完整许可保留于 [codexbar.txt](licenses/codexbar.txt)和 [agentmeter.txt](licenses/agentmeter.txt)，随桌面／发布声明打包；不携带上游音效包、浏览器导入框架或界面。
+
+## Vibe 伴侣 1.1.0 发布插画
+
+[发布图组](../docs/vibe/publication.zh_CN.md)采用 `brand/v110/` 下按 1 至 5 编号的 PNG，依次为语音、提醒、额度、切换电脑、双路传输。插画由内置图像工具为本项目生成，仅用于 GitHub 和社区展示，不打包进固件，无另附第三方素材。

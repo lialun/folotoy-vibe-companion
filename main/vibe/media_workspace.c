@@ -1,9 +1,15 @@
 #include "media_workspace.h"
+#include "radio/stream.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include <stdlib.h>
+
+_Static_assert(V_VOICE_BASE_HISTORY<=V_VOICE_MAX_HISTORY &&
+               V_VOICE_BASE_HISTORY*sizeof(vibe_voice_tx_slot_t)>=
+               sizeof(vibe_radio_stream_t)+V_RADIO_WINDOW*V_RADIO_BYTES,
+               "Baseline media workspace must hold the complete radio window");
 
 static SemaphoreHandle_t mutex;
 static void *arena;
@@ -18,11 +24,14 @@ esp_err_t vibe_media_init(void) {
     for (unsigned count=V_VOICE_MAX_HISTORY;count>=V_VOICE_TX_SLOTS;count-=2) {
         size_t size=count*sizeof(vibe_voice_tx_slot_t);
         unsigned caps=MALLOC_CAP_INTERNAL|MALLOC_CAP_DEFAULT|MALLOC_CAP_8BIT;
-        if (heap_caps_get_free_size(caps)<size+V_VOICE_HEAP_RESERVE ||
+        bool extended=count>V_VOICE_BASE_HISTORY;
+        size_t reserve=extended ? V_VOICE_EXTENDED_RESERVE : V_VOICE_HEAP_RESERVE;
+        if (heap_caps_get_free_size(caps)<size+reserve ||
             heap_caps_get_largest_free_block(caps)<size) continue;
         void *candidate=malloc(size);
         /* Wi-Fi/NimBLE can allocate between the sizing check and malloc. */
-        if (candidate && heap_caps_get_free_size(caps)>=V_VOICE_HEAP_RESERVE) {
+        if (candidate && heap_caps_get_free_size(caps)>=reserve &&
+            (!extended || heap_caps_get_largest_free_block(caps)>=V_VOICE_EXTENDED_CONTIGUOUS)) {
             arena=candidate;
             frames=count;
             ESP_LOGI("vibe_media","Reserved %u blocks, %u bytes for exclusive voice/radio use",frames,(unsigned)size);

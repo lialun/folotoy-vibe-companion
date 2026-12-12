@@ -1,33 +1,34 @@
-[简体中文](community-copy.zh_CN.md) · **English**
+**English** · [简体中文](community-copy.zh_CN.md)
 
-# Vibe Companion · Voice input and Agent assistant
+# Vibe Companion · Mac Dictation and AI Task Alerts
 
 ## Overview
 
-Speak into your current Mac, receive Agent alerts, and check quotas at a glance. Switch quickly between Macs, with complementary Wi-Fi and Bluetooth connections.
+Speak a request, review the text and get a heads-up when your AI finishes.
+
+Click into Codex, Claude Code or a chat on your Mac. Hold the upper button to dictate, release to review, then tap the lower button for Enter. Get on with your work. When a job finishes or needs your approval, the display lights up and tells you which Mac needs you. See remaining quotas, balances and reset times on the same screen.
+
+Remember up to four Macs. Use Bluetooth when office Wi-Fi is off limits. Connect both for complementary voice delivery. Between tasks, start a focus timer, check the weather or listen to the radio.
+
+Requires the Mac app. A compatible input method handles transcription. Alerts and quotas vary by service. The cover and gallery are feature illustrations.
 
 ## Instructions
 
-1. **Upgrade both sides together:** install the latest device firmware and update Vibe Companion on every Mac to the latest desktop app (1.0.4 for this release). Connect after both updates are complete. Downloads and installation guides: https://github.com/lialun/folotoy-vibe-companion/releases/latest .
-2. Choose Bluetooth or Wi-Fi, click Connect in the app, and confirm the computer name on the device for its first connection. Approve up to four Macs, once each. Keep the computer awake and the app running.
-3. Follow the app's voice-input setup and Accessibility authorization guide. On Home, the upper key starts voice input and the lower key sends Enter. Other pages label their physical-key actions. Except for Home voice and Enter, the first gesture on a dark screen only wakes it.
-4. Install integrations under Agent alerts and retain the Agent's normal login. Independently queryable sources normally refresh every five minutes without a conversation. OpenCode Go and DeepSeek Harness need their plugin host service to remain running; restart or reload it after a plugin update. Custom Agents can use the latest Connect your own Agent prompt, but need a reliable quota query and a persistent plugin or service. Existing adapters must apply the new prompt. Claude Code updates during actual use.
-5. Return to Home to see quota pages. They rotate automatically; press the settings key to advance manually. Voice, timers and alerts take priority.
+1. **Update both sides.** Install firmware 1.1.0 and Vibe Companion 1.1.0 on every Mac. The app supports macOS 13 or later on Apple Silicon and Intel. Download the DMG or ZIP, quit the old app and drag the new one to Applications. Save important settings first as a full flash may reset settings and pairings. Downloads and instructions are at https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0 .
+2. **Start with Bluetooth.** Allow Bluetooth access. In the connection and voice panel, match the last digits shown on the device and click Connect. Check the computer name and press the upper button to confirm once per Mac. Keep the Mac awake and the app running. If you chose Later, reopen Functions → Device settings → Connect computer.
+3. **Dictate your first sentence.** Install BlackHole 2ch from the app guide and restart the Mac. In a compatible input method such as WeType, select BlackHole 2ch as the microphone. Match the hold-to-talk shortcut in both apps. The default is left Control + left Option + V. Allow Vibe Companion under System Settings → Privacy & Security → Accessibility. Click a text field. From Home, hold the upper button to talk, release to check the text and tap the lower button for Enter. Remove and re-add the app if access needs refreshing after an update. Skip this step for alerts alone.
+4. **Let your agent reach you.** Install your integrations under Agent alerts and keep your usual login active. Check quotas on Home. Tap Settings to advance pages or hold for Functions. Sources with independent queries usually refresh every five minutes. Claude Code updates during use. Keep the OpenCode Go and DeepSeek Harness plugin hosts running and reload them after updates. Update custom adapters with the latest integration prompt. Automatic refresh needs a queryable source and a persistent service.
+5. **Switch Macs.** Finish recording and saving changes. Press Control + Option + K on the destination Mac or choose Switch to this Mac in the menu bar. Only one Mac receives input at a time. Manage names, alerts and pairings in Device settings → Paired computers.
 
-Switch computers: press Control + Option + K on the destination Mac, or choose Switch to this Mac in its menu bar/app. The shortcut is configurable. Finish voice, key and settings operations before switching; one computer receives input at a time. On that computer, Device settings > Paired computers manages names, per-computer alerts and pairings.
-
-Wi-Fi setup: open Functions > Device settings > Wi-Fi on the device. Join its displayed Vibe-Setup hotspot from a phone. If no setup page opens after ten seconds, visit http://192.168.4.1/ . Select a network and save; the device returns Home once connected. Wi-Fi requires a mutually reachable LAN. Bluetooth temporarily disconnects during setup and resumes when setup completes or closes. Bluetooth can also connect directly without first joining Wi-Fi on the device.
-
-Dual-link delivery improves the device-to-computer connection. Online speech recognition, radio and quota queries still require the computer's relevant internet access. Delivery is not guaranteed when both links fail. A full flash may reset settings and pairing; a desktop update may require refreshing Accessibility permission.
+**Optional Wi-Fi.** Choose Wi-Fi on the first screen or hold Settings and open Functions → Device settings → Wi-Fi. Join the displayed Vibe-Setup hotspot from a phone. If setup does not open within ten seconds, visit http://192.168.4.1/ . Select a 2.4 GHz network, enter its password and connect. The hotspot closes after saving. For first use, still click Connect on the Mac and confirm on the device. Reopen Wi-Fi to retry or change networks. Bluetooth pauses during setup and resumes afterwards. Allow local network access and make sure the Mac and device can reach each other. Bluetooth works independently. Online recognition, radio and online quota queries use the Mac's internet connection.
 
 ## Changes
 
-v1.0.4
+v1.1.0
 
-- Voice input: retain microphone audio during preparation to improve short-recording startup. Wi-Fi and Bluetooth work independently or complement voice delivery.
-- Agent alerts: collect alerts from paired computers with their source identified. Accept mixed-case event IDs consistently while prioritizing recording and trailing audio.
-- Agent quotas: independently queryable sources refresh without a conversation prerequisite. Add Antigravity quotas and DeepSeek balances, automatic pagination and separate currencies.
-- Computer switching: use a configurable shortcut, menu bar or Switch to this Mac on the destination computer. Previously approved Macs hand over when idle without another device confirmation. Manage computer names, alert permissions and pairings.
-- Stability: reduce duplicate quota requests, committed cache data and diagnostic buffers; improve Bluetooth station-list synchronization and query cleanup on timeout, cancellation or abnormal output. Custom Agents can apply the new integration prompt.
+- **Stay connected with the screen off.** Idle devices keep active Wi-Fi and Bluetooth connections while reducing repeated messages and unnecessary retries. A new task alert wakes the screen. It goes back to sleep when the alert clears.
+- **More room for voice and radio.** Recording and radio playback reuse memory at different times. Station lists take up only the space they need, and network setup and transfers use less temporary memory.
+- **Connect your own agent on your terms.** Choose alerts, quotas or both in the Mac app. Check connectivity and data formats without triggering a notification on your desk.
+- **More AI tools.** Since the previous community release, the Mac app adds Cursor and Kimi Code alerts and quotas and filters out false alerts for automatic Codex reviews and subtasks.
 
-Install the latest device firmware and upgrade every Mac app together. Restart or reload existing plugin services after updating.
+Update both the firmware and Mac app together.

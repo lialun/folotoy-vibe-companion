@@ -2,9 +2,9 @@
 
 # Vibe 伴侣
 
-**语音输入 · Agent 提醒 · 额度管理 · 多电脑切换。**
+**按住说话，Mac 打字。交给 AI 的任务做完了，桌边的小屏会亮起来。**
 
-**一台伴侣，多台电脑。家里与公司接续，两台电脑快捷切换；Wi-Fi 与蓝牙适配不同网络环境。**
+[下载 1.1.0 固件和 Mac App](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0) · [三步开始](#三步开始) · [查看玩法](https://ai-passport.folotoy.cn/plays/2174/)
 
 ![Vibe 伴侣：语音输入、额度管理](assets/brand/vibe-companion-hero.png)
 
@@ -67,7 +67,7 @@ Wi-Fi 与蓝牙同时传输语音，电脑自动合并、去重。一条链路�
 | 自己的 Agent | 支持本机回调的任务提醒 | 支持百分比、多个窗口、模型额度或金额余额 |
 
 在桌面端安装常用 Agent 集成，沿用已有登录。想接入自己的 Agent，复制 App 内的提示词交给大模型，完成提醒与额度回调适配。
-Cursor／Kimi Code 接入从桌面端 1.0.5 起提供；设备继续使用 1.0.4 固件，无需重新刷机。[接入与验证说明](docs/vibe/native-agents.zh_CN.md)。
+请将设备固件和各台 Mac 的桌面端一起更新至 1.1.0。[Cursor 和 Kimi Code 接入说明](docs/vibe/native-agents.zh_CN.md)。
 具体字段取决于 Agent 提供的数据，获取不到时安静跳过。[查看接入说明](docs/vibe/agents.zh_CN.md) · [额度说明](docs/vibe/quotas.zh_CN.md)
 
 ## 不止工作提醒

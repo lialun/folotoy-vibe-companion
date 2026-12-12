@@ -12,6 +12,11 @@ enum {
     V_VOICE_MAX_TRIES=8,
     V_VOICE_MAX_REPAIRS=2,
     V_VOICE_HEAP_RESERVE=22*1024,
+    /* Keep the measured two-second profile before spending headroom on
+     * optional history. Never reserve a second pool for playback. */
+    V_VOICE_BASE_HISTORY=20,
+    V_VOICE_EXTENDED_RESERVE=36*1024,
+    V_VOICE_EXTENDED_CONTIGUOUS=12*1024,
     V_VOICE_READY_MS=1500,
     V_VOICE_START_RETRY_MS=250,
     V_VOICE_RECORD_MS=180000,

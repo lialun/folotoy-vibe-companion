@@ -2,9 +2,7 @@
 
 # 在 Mac 安装 Vibe 伴侣
 
-**各台 Mac 的 Vibe 伴侣升级到 1.0.7 即可。设备继续使用 [1.0.4 固件](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.0.4)，已安装该版本的设备无需刷机。**
-
-若设备固件早于 1.0.4，请在连接前先升级至 1.0.4。
+**设备固件和每台 Mac 上的 Vibe 伴侣请一起升级至 1.1.0。** 从[同一版本的下载页](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0)获取两端安装包。完整刷机可能重置配对和设置，请先记下重要配置。
 
 支持 **macOS 13+**，Apple Silicon 和 Intel 通用。从
 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest) 下载 DMG 或 ZIP。

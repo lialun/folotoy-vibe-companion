@@ -6,7 +6,7 @@
 #include <stdlib.h>
 static size_t available=40000,largest=30000;
 static bool locked;
-static size_t allocated,allocation_pressure;
+static size_t allocated,allocation_pressure,post_largest;
 static void *allocate(size_t bytes);
 static void release(void *memory);
 #define malloc allocate
@@ -23,7 +23,7 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void) {return (void *)1;}
 int xSemaphoreTake(SemaphoreHandle_t value,unsigned timeout) {(void)timeout;assert(value==mutex && !locked);locked=true;return pdTRUE;}
 int xSemaphoreGive(SemaphoreHandle_t value) {assert(value==mutex && locked);locked=false;return pdTRUE;}
 size_t heap_caps_get_free_size(unsigned caps) {(void)caps;assert(available>=allocated);return available-allocated;}
-size_t heap_caps_get_largest_free_block(unsigned caps) {(void)caps;return largest;}
+size_t heap_caps_get_largest_free_block(unsigned caps) {(void)caps;return allocated && post_largest?post_largest:largest;}
 int main(void) {
     assert(vibe_media_init()==ESP_OK && frames==20);
     void *original=arena;vibe_media_lease_t radio,voice_lease;
@@ -40,8 +40,24 @@ int main(void) {
     vibe_media_voice_release(slots);assert(vibe_media_owner()==V_MEDIA_IDLE);
     assert(vibe_media_acquire(V_MEDIA_RADIO,12960,&radio) && radio.memory==original);
     vibe_media_release(radio);release(arena);arena=NULL;frames=0;
+    /* Freed RAM must not all become optional voice history. */
     available=48000;largest=28000;
+    assert(vibe_media_init()==ESP_OK && frames==20);
+    assert(available-allocated==31200);
+    release(arena);arena=NULL;frames=0;
+    available=70000;post_largest=V_VOICE_EXTENDED_CONTIGUOUS-1;
+    assert(vibe_media_init()==ESP_OK && frames==20);
+    release(arena);arena=NULL;frames=0;
+    post_largest=V_VOICE_EXTENDED_CONTIGUOUS;
     assert(vibe_media_init()==ESP_OK && frames==30);
+    release(arena);arena=NULL;frames=0;
+    available=V_VOICE_EXTENDED_RESERVE+22*sizeof(vibe_voice_tx_slot_t);
+    assert(vibe_media_init()==ESP_OK && frames==22);
+    release(arena);arena=NULL;frames=0;allocation_pressure=1;
+    assert(vibe_media_init()==ESP_OK && frames==20);
+    release(arena);arena=NULL;frames=0;
+    available=70000;post_largest=0;largest=16*sizeof(vibe_voice_tx_slot_t);
+    assert(vibe_media_init()==ESP_OK && frames==16);
     release(arena);arena=NULL;frames=0;available=17000;
     assert(vibe_media_init()==ESP_ERR_NO_MEM && !arena);
     available=40000;largest=30000;allocation_pressure=4000;

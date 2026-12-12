@@ -6,7 +6,7 @@ idf_component_register(
     INCLUDE_DIRS "." "vibe" "vibe/radio"
     REQUIRES bsp esp_event esp_hw_support esp_netif esp_timer esp_wifi nvs_flash
              esp_http_server esp_http_client esp-tls json esp_pm bt
-    PRIV_REQUIRES esp_coex
+    PRIV_REQUIRES esp_coex vfs
     EMBED_FILES "vibe/provisioning.html"
 )
 target_link_options(${COMPONENT_LIB} INTERFACE

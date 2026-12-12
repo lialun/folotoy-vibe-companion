@@ -34,16 +34,19 @@ static void phone_probe_burst(void) {
     assert(vibe_portal_wait(data,-1,1000)==VIBE_PORTAL_DATA_READY);
     assert(vibe_portal_wait(dns,-1,1000)==VIBE_PORTAL_DATA_READY);
     assert(vibe_portal_wait(data,dns,1000)==(VIBE_PORTAL_DATA_READY|VIBE_PORTAL_DNS_READY));
-    unsigned consumed=vibe_portal_dns_poll(dns);
+    uint8_t scratch[VIBE_PORTAL_DNS_SCRATCH];
+    assert(!vibe_portal_dns_poll(dns,NULL,sizeof(scratch)));
+    assert(!vibe_portal_dns_poll(dns,scratch,sizeof(scratch)-1));
+    unsigned consumed=vibe_portal_dns_poll(dns,scratch,sizeof(scratch));
     assert(consumed>0 && consumed<=VIBE_PORTAL_DNS_BATCH);
     uint8_t reply[512];assert(recv(data,reply,sizeof(reply),MSG_DONTWAIT)==4 && !memcmp(reply,"CTRL",4));
     for (unsigned attempts=0;consumed<20 && attempts<20;attempts++) {
         assert(vibe_portal_wait(data,dns,1000)==VIBE_PORTAL_DNS_READY);
-        unsigned batch=vibe_portal_dns_poll(dns);
+        unsigned batch=vibe_portal_dns_poll(dns,scratch,sizeof(scratch));
         assert(batch>0 && batch<=VIBE_PORTAL_DNS_BATCH);consumed+=batch;
     }
     assert(consumed==20);
-    assert(vibe_portal_dns_poll(dns)==0);
+    assert(vibe_portal_dns_poll(dns,scratch,sizeof(scratch))==0);
     unsigned received=0,identities=0;
     for (;received<18;received++) {
         assert(vibe_portal_wait(phone,-1,1000)==VIBE_PORTAL_DATA_READY);
@@ -57,11 +60,11 @@ static void phone_probe_burst(void) {
     /* DNS alone wakes the same wait; no control packet or timer is needed. */
     assert(sendto(phone,query,sizeof(query),0,(struct sockaddr *)&dns_address,sizeof(dns_address))==(int)sizeof(query));
     assert(vibe_portal_wait(data,dns,1000)==VIBE_PORTAL_DNS_READY);
-    assert(vibe_portal_dns_poll(dns)==1);
+    assert(vibe_portal_dns_poll(dns,scratch,sizeof(scratch))==1);
     assert(vibe_portal_wait(phone,-1,1000)==VIBE_PORTAL_DATA_READY);
     assert(recv(phone,reply,sizeof(reply),MSG_DONTWAIT)>0);
     assert(vibe_portal_wait(data,-1,0)==0);
-    assert(vibe_portal_wait(-1,dns,0)==-1 && vibe_portal_dns_poll(-1)==0);
+    assert(vibe_portal_wait(-1,dns,0)==-1 && vibe_portal_dns_poll(-1,scratch,sizeof(scratch))==0);
     close(phone);close(data);close(dns);
 }
 

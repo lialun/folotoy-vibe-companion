@@ -168,8 +168,10 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
 
 @main struct VibeMain {
     static func main() {
-        if CommandLine.arguments.contains("--notify") {AgentBridge.run(quota:false);return}
-        if CommandLine.arguments.contains("--quota") {AgentBridge.run(quota:true);return}
+        let arguments=Array(CommandLine.arguments.dropFirst())
+        if arguments.contains(where: { ["--notify","--quota","--check","--receipt"].contains($0) }) {
+            exit(AgentBridge.command(arguments))
+        }
         if let i=CommandLine.arguments.firstIndex(of:"--vibe-quota-hook"),CommandLine.arguments.count>i+1,let agent=AgentID(rawValue:CommandLine.arguments[i+1]),[AgentID.opencode,.dsh].contains(agent) {AgentBridge.run(quota:true,builtin:agent);return}
         if CommandLine.arguments.contains("--vibe-quota-statusline") { AgentQuotaHook.run();return }
         if CommandLine.arguments.contains("--agent-quota-probe") {
@@ -187,6 +189,9 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         if CommandLine.arguments.contains("--ble-radio-device-test") { exit(HardwareConnectionTests.runBLE(radioOnly:true)) }
         if CommandLine.arguments.contains("--ble-device-test") { exit(HardwareConnectionTests.runBLE()) }
         if CommandLine.arguments.contains("--quota-device-test") { exit(Engine.runQuotaDeviceTest(ble:CommandLine.arguments.contains("--ble-only"))) }
+        if URL(fileURLWithPath:CommandLine.arguments[0]).lastPathComponent=="agent-bridge" {
+            print(#"{"ok":false,"code":"invalid_arguments"}"#);exit(2)
+        }
         let app=NSApplication.shared;let delegate=AppDelegate();app.delegate=delegate
         app.setActivationPolicy(.accessory);app.run();withExtendedLifetime(delegate){}
     }

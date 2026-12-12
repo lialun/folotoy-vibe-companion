@@ -13,6 +13,15 @@ static void connection_reply(const struct sockaddr_in *from,bool ble,const char 
 #include "link_switch.inc"
 #include "agent_notification.h"
 #include "link_notifications.inc"
+#include "standby_status.h"
+
+static vibe_status_pair_t status_pair;
+
+static bool reply_ping(const struct sockaddr_in *to,bool ble) {
+    const uint8_t ping=4;
+    if (ble) return vibe_ble_send_to(ntohs(to->sin_port)-1,ping,"",0)==0;
+    return sendto(udp,&ping,1,MSG_DONTWAIT,(const struct sockaddr *)to,sizeof(*to))==1;
+}
 static void process_packet(const uint8_t *packet,size_t n,const struct sockaddr_in *from,bool via_ble) {
     if (n && packet[0]==V_VOICE_FEEDBACK_TYPE) {
         vibe_voice_feedback_t feedback;
@@ -61,7 +70,7 @@ static void process_packet(const uint8_t *packet,size_t n,const struct sockaddr_
         vibe_msg_t message={.type=V_MSG_CONNECTION_CHANGED};(void)xQueueSend(v_queue,&message,0);
         connection_reply(from,via_ble,request,result);cJSON_Delete(o);return;
     }
-    bool authenticated=false,claimed=false;uint32_t generation=0;
+    bool authenticated=false,claimed=false,steady=false;uint32_t generation=0;
     xSemaphoreTake(v_mutex,portMAX_DELAY);
     authenticated=token && v_status.token[0] && !strcmp(token,v_status.token);
     bool legacy=v_legacy_computer && authenticated && vibe_connect_identity(client) &&
@@ -114,6 +123,13 @@ static void process_packet(const uint8_t *packet,size_t n,const struct sockaddr_
         if (approved) { commit_peer=*from;commit_ble=via_ble; }
     } else if (addressed && !release_after_send && ((authenticated && same_client && occupied) || claim) && vibe_connect_identity(client)) {
         bool new_owner=!same_client || !occupied;
+        const struct sockaddr_in *current=via_ble?&ble_peer:&peer;
+        uint64_t last=via_ble?ble_seen:wifi_seen;
+        uint64_t other=via_ble?wifi_seen:ble_seen;
+        steady=discovery && !new_owner && authenticated && !legacy && !approving && s.standby &&
+            !v_status.switching && ble_owner && last && now>=last && now-last<4500 &&
+            other && now>=other && now-other<4500 &&
+            vibe_peer_matches(current->sin_addr.s_addr,current->sin_port,from->sin_addr.s_addr,from->sin_port);
         generation=owner_generation+(new_owner?1:0);if (!generation) generation=1;
         if (discovery || vibe_message_post_link_json(v_queue,(const char *)packet+1,n-1,generation)) {
             if (legacy && !vibe_trusted_matches(&v_computers,client,token)) (void)vibe_trusted_put(&v_computers,client,token);
@@ -133,8 +149,29 @@ static void process_packet(const uint8_t *packet,size_t n,const struct sockaddr_
         if (debug++<4) ESP_LOGI("vibe_ble","Ingress addressed=%d authenticated=%d same_client=%d claimed=%d",addressed,authenticated,same_client,claimed);
     }
     xSemaphoreGive(peer_mutex);xSemaphoreGive(v_mutex);
-    if (claimed && discovery && type && !strcmp(type,"pc.status"))
-        (void)vibe_message_post_link_json(v_queue,(const char *)packet+1,n-1,generation);
-    if (discovery && (!target || addressed)) hello_to(from,via_ble,claimed,token!=NULL,trusted);
+    if (claimed && discovery && type && !strcmp(type,"pc.status")) {
+        vibe_status_stamp_t stamp={0};
+        bool eligible=steady && vibe_status_stamp(o,&stamp);
+        if (!eligible) status_pair=(vibe_status_pair_t){0};
+        bool mirror=eligible && vibe_status_mirror(&status_pair,stamp,generation,s.revision,via_ble,now);
+        bool queued=mirror || vibe_message_post_link_json(v_queue,(const char *)packet+1,n-1,generation);
+        uint64_t full=status_pair.full_ms[via_ble];
+        bool compact=mirror && full && now>=full && now-full<6000 && reply_ping(from,via_ble);
+        bool sent=compact || hello_to(from,via_ble,true,true,trusted);
+        if (sent) {
+            if (eligible && !compact) status_pair.full_ms[via_ble]=now;
+            if (eligible && queued && !mirror) {
+                status_pair.stamp=stamp;status_pair.first_ms=now;
+                status_pair.first_ble=via_ble;status_pair.pending=true;
+            }
+            /* A real reply already covers the device's fallback ping. */
+            xSemaphoreTake(peer_mutex,portMAX_DELAY);
+            if (generation==owner_generation && !release_after_send) last_sent_ms=vibe_now();
+            xSemaphoreGive(peer_mutex);
+        }
+    } else {
+        if (claimed) status_pair.pending=false;
+        if (discovery && (!target || addressed)) hello_to(from,via_ble,claimed,token!=NULL,trusted);
+    }
     cJSON_Delete(o);
 }

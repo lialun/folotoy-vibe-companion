@@ -3,18 +3,23 @@
 #include "voice_feedback.h"
 #include <stdlib.h>
 #include <string.h>
-/* NimBLE callbacks only copy a bounded packet. Parsing and replies run on the
- * network task, avoiding recursive JSON/printf/notify use of the host stack. */
-typedef struct { uint16_t handle,length;uint32_t generation;uint8_t bytes[]; } vibe_ble_ingress_t;
-static inline bool vibe_ble_ingress_post(QueueHandle_t queue,uint16_t handle,uint32_t generation,const void *bytes,size_t n) {
-    if (!queue || !bytes || n<2 || n>VIBE_JSON_MAX+1 || handle==UINT16_MAX) return false;
-    const uint8_t *packet=bytes;
-    bool feedback=packet[0]==V_VOICE_FEEDBACK_TYPE && n==V_VOICE_FEEDBACK_BYTES;
-    if (packet[0]!=2 && packet[0]!=3 && packet[0]!=5 && !feedback) return false;
-    vibe_ble_ingress_t *rx=malloc(sizeof(*rx)+n);if (!rx) return false;
-    rx->handle=handle;rx->generation=generation;rx->length=(uint16_t)n;memcpy(rx->bytes,packet,n);
-    if (xQueueSend(queue,&rx,0)!=pdTRUE) { free(rx);return false; }
-    return true;
+#include "ble_frame.h"
+_Static_assert(VIBE_BLE_PACKET_MAX==VIBE_JSON_MAX+1,"BLE ingress wire budget");
+
+/* Consumes the assembler allocation on every path. The worker frees it
+ * after processing or on stale generation / shutdown. */
+static inline bool vibe_ble_ingress_take(QueueHandle_t queue,uint16_t handle,uint32_t generation,vibe_ble_ingress_t *rx) {
+    if (!rx) return false;
+    size_t n=rx->length;
+    if (queue && handle!=UINT16_MAX && n>=2 && n<=VIBE_BLE_PACKET_MAX) {
+        unsigned type=rx->bytes[0];
+        if (type==2 || type==3 || type==5 || (type==V_VOICE_FEEDBACK_TYPE && n==V_VOICE_FEEDBACK_BYTES)) {
+            rx->handle=handle;rx->generation=generation;
+            if (xQueueSend(queue,&rx,0)==pdTRUE) return true;
+        }
+    }
+    free(rx);
+    return false;
 }
 
 static inline bool vibe_ble_ingress_disconnect(QueueHandle_t queue,uint16_t handle) {

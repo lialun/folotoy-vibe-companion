@@ -86,7 +86,7 @@ final class Engine {
     private var quotaDispatchAt=Date.distantPast
     var onQuotaReconnect:(()->Void)?
     private var quotaAcceptanceReply:(([String:Any])->Void)?
-    private var slowHeartbeat=false,lastReadiness=""
+    private var deviceStandby=false,lastReadiness=""
     private var powerHistory:PowerHistoryStore?
     private var powerSamples=PowerSampleSchedule()
     private var peerTimeout:TimeInterval { ConnectionTiming.sessionTimeout }
@@ -553,7 +553,11 @@ final class Engine {
         }
         let readiness="\(audioAvailable)/\(self.inputPermitted)/\(TimeZone.current.secondsFromGMT())"
         let changed=readiness != lastReadiness;lastReadiness=readiness
-        if now.timeIntervalSince(lastBeacon)>=1 || (changed && peer != nil) {
+        let busy=active || radioPlayback != nil || radioTransfer != nil || !pending.isEmpty ||
+            inputCommands.pendingCount>0 || computerSwitch.requesting || computerSwitch.yielding
+        let interval=StandbyHeartbeat.interval(blank:authenticated && deviceStandby,busy:busy,
+                                                wifi:wifiLastSeen,ble:bleLastSeen,now:now)
+        if now.timeIntervalSince(lastBeacon)>=interval || (changed && peer != nil) {
             if !paused && peer != nil && !token.isEmpty { beacon(broadcast:false) };lastBeacon=now
         }
         for (id,entry) in pending where now.timeIntervalSince(entry.at)>(entry.kind=="pair" && transport == .bluetooth ? 5 : 1.2) {
@@ -680,7 +684,7 @@ final class Engine {
             if rebooted { disconnect("设备重新连接，请确认未完成的保存") }
             let reconnect = !authenticated
             quotaCapable=body["agentQuota"] as? Int==1
-            weatherCapable=body["weatherCache"] as? Int==1;agentCapable=body["agentNotify"] as? Int==1;slowHeartbeat=body["idleHeartbeat"] as? Int==30
+            weatherCapable=body["weatherCache"] as? Int==1;agentCapable=body["agentNotify"] as? Int==1;deviceStandby=body["standby"] as? Int==1
             state.powerAvailable=body["powerDiagnostics"] as? Int==1
             if reconnect { recentEvents=[];settingsRevision=nil;quotaSent.removeAll();quotaProgress.removeAll() }
             bootID=body["boot"] as? Int;ownerEpoch=advertisedOwner;ownerBoot=advertisedBoot
@@ -1047,7 +1051,7 @@ final class Engine {
         waitingForOwner=false
         transportPolicy.reset()
         stopWeather();weatherLocation=nil;stopRadioPlayback()
-        authenticated=false;pairing=false;connectionMessage="";slowHeartbeat=false;wifiLastSeen = .distantPast;bleLastSeen = .distantPast;state.powerAvailable=false;state.powerLoading=false
+        authenticated=false;pairing=false;connectionMessage="";deviceStandby=false;wifiLastSeen = .distantPast;bleLastSeen = .distantPast;state.powerAvailable=false;state.powerLoading=false
         powerSamples.disconnected()
         if !preserveAlerts {agentPending.removeAll();agentMulti=false}
         agentCapable=false;computerManagement=false;quotaCapable=false;quotaSent.removeAll();quotaProgress.removeAll()
@@ -1301,6 +1305,12 @@ final class Engine {
         var rediscovery=hello;rediscovery["authChecked"]=false;rediscovery["authorized"]=false;feed(rediscovery)
         check(engine.peer != nil && !engine.paused,"rediscovery restores an endpoint before authenticated reconnect")
         feed(hello,ble:true);feed(hello)
+        var sleeping=hello;sleeping["standby"]=1;feed(sleeping,ble:true)
+        check(engine.deviceStandby,"authenticated blank status enables standby timing")
+        feed(rediscovery)
+        check(engine.deviceStandby,"anonymous discovery does not change standby timing")
+        feed(hello)
+        check(!engine.deviceStandby,"legacy firmware without a standby flag keeps normal timing")
         check(engine.authenticated && engine.transport == .bluetooth && Date().timeIntervalSince(engine.wifiLastSeen)<1,"one authorized session keeps both attachments without preempting healthy BLE")
         let mirrored:[String:Any]=["event":"key.action","action":"test-no-input","eid":321]
         for _ in 0..<3 {feed(mirrored);feed(mirrored,ble:true)}

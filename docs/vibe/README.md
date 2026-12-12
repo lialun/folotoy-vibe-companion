@@ -74,8 +74,7 @@ BLE does not require the device to join a network. See [Device connections](conn
 Click the device’s **Connect** button and accept with its upper key. In the input method,
 select **BlackHole 2ch** and a hold-to-talk shortcut matching the companion.
 Grant keyboard-control permission to the **app itself**. Permission previously
-given to Terminal is separate. The current version pairs one device with one
-computer. Pairing uses a private local file, not Keychain.
+given to Terminal is separate. Each device remembers up to four computers and sends input to one at a time. Pairing uses a private local file, not Keychain.
 
 Focus an input field, hold UP, speak, and release. Tap DOWN to insert Enter.
 The computer must remain awake, including when its lid is closed.

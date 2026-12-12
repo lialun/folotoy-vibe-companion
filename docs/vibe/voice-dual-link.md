@@ -162,7 +162,11 @@ ADPCM block. New audio still rejects sequences/counts above the existing
 is required on both routes; this does not add UDP encryption.
 
 At startup, one reserved media arena is sized to 6–30 encoded blocks while
-leaving at least 22 KiB of normal internal heap available at reservation time. Actual capacity is
+leaving at least 22 KiB of normal internal heap available at reservation time.
+History beyond the measured 20-block profile additionally requires 36 KiB
+free in total and a largest block of 12 KiB after allocation. Both thresholds
+apply to extended history only. The initial reserve and fallback to smaller
+profiles remain available under pressure. Actual capacity is
 bounded by the largest contiguous allocation and is reported at startup. Voice
 and radio hold exclusive generation-scoped leases on the same arena; stale
 releases cannot revoke a new lease. Capture PCM is also reused for radio decode.
@@ -269,9 +273,13 @@ reservation. The adapter owns callbacks; the queue and repair policy stay pure.
 The network worker combines live voice (including its tail) and radio intent. One
 coalesced host-queue event passes that intent to the existing parameter
 coordinator; capture never runs a GAP procedure. Streaming requests a 15 ms
-connection interval with zero peripheral latency. Idle requests 15–30 ms with
-zero peripheral latency, both after initial encryption settle and one second after
-combined streaming intent ends. Quick voice/radio transitions cancel the idle
+connection interval. Visible idle requests 15–30 ms and blank standby requests
+30–45 ms. After 30 seconds of uninterrupted dual-link standby with confirmed
+coexistence power management, only the input owner requests 45–60 ms.
+Single-link and notification-only connections stay on the ordinary profile.
+All profiles use zero peripheral latency. A press requests streaming timing
+during codec and panel startup. Relaxation waits for encryption settle and
+one second after combined streaming intent ends. Quick voice/radio transitions cancel the idle
 grace. No new task or permanent profile poll is added. These requested bounds
 follow Apple's interval, latency and supervision constraints; the central still
 makes the final selection.
@@ -298,8 +306,12 @@ The fixture uses actual transports and the production desktop engine, zeroes
 microphone samples before encoding, and mocks keyboard output. This does not
 certify acoustic recognition, electrical current or overnight endurance.
 
-Idle Wi-Fi retains `WIFI_PS_MIN_MODEM`, the SDK's default minimum active
-dwell, and the AP's DTIM/broadcast schedule. Voice, its repair tail and radio
+Ordinary idle Wi-Fi uses `WIFI_PS_MIN_MODEM`. The current build sets the station
+minimum active time to 15 ms for both modem sleep policies. Incoming and
+outgoing traffic can extend this time. With the display blank and recent authenticated Wi-Fi traffic, the
+worker requests `WIFI_PS_MAX_MODEM` for three beacon intervals per listen.
+This leaves the association intact. After 4.5 seconds of silence it returns
+to DTIM reception for discovery. Voice, its repair tail and radio
 intent use `WIFI_PS_NONE`. A sequential USB-connected comparison on the same
 device, network and desktop on 2026-11-29 reduced minimum active dwell from
 50 ms to 20 ms: Wi-Fi APB frequency-lock occupancy was 49.86% and 49.87%,

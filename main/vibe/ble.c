@@ -34,7 +34,7 @@ static uint16_t tx_handle;
 static SemaphoreHandle_t tx_mutex;
 static uint8_t address_type,message_id;
 static atomic_bool ready,ble_enabled,npl_initialized;
-static atomic_uint streaming_peer=UINT16_MAX;
+static atomic_uint link_intent=UINT16_MAX;
 static atomic_bool radio_ingress;
 static struct ble_npl_event radio_clear_event;
 static bool advertising_connectable;
@@ -42,6 +42,7 @@ static struct ble_npl_callout parameter_callout;
 static struct ble_npl_event streaming_event;
 void ble_store_config_init(void);
 static void advertise(void);
+static void parameter_schedule(void);
 void vibe_ble_publish_metadata(const char *text,size_t length) {
     if (!metadata_mutex || length>=sizeof(metadata)) return;
     xSemaphoreTake(metadata_mutex,portMAX_DELAY);memcpy(metadata,text,length);metadata_length=length;xSemaphoreGive(metadata_mutex);
@@ -73,12 +74,17 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
     if (n>sizeof(frame) || ble_hs_mbuf_to_flat(ctx->om,frame,sizeof(frame),NULL)!=0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     ble_link_t *link=find_link(conn);
     if (!link) return BLE_ATT_ERR_UNLIKELY;
-    uint64_t now=vibe_now();vibe_ble_media_expire(&link->media,now);
-    if(n>7 && (frame[2]&4)) {
-        if (!atomic_load(&radio_ingress)) {vibe_ble_media_clear(&link->media);return 0;}
-        vibe_ble_frame_t *media=vibe_ble_media_feed(&link->media,frame,n,now);
-        if(media) {vibe_receive_ble(conn,link->generation,media->bytes,media->used);vibe_ble_media_clear(&link->media);}
-    } else if (vibe_ble_frame_feed(&link->incoming,frame,n,now)) vibe_receive_ble(conn,link->generation,link->incoming.bytes,link->incoming.used);
+    uint64_t now=vibe_now();
+    bool media=n>VIBE_BLE_HEADER && (frame[2]&4);
+    vibe_ble_frame_t *assembly=media?&link->media:&link->incoming;
+    if (media && !atomic_load(&radio_ingress)) {vibe_ble_frame_clear(assembly);return 0;}
+    bool pending=assembly->packet!=NULL;
+    vibe_ble_ingress_t *rx=media ? vibe_ble_media_feed(assembly,frame,n,now) :
+        vibe_ble_frame_feed(assembly,frame,n,now);
+    if (rx) vibe_receive_ble(conn,link->generation,rx);
+    /* A replacement FIRST cannot move expiry earlier. The existing
+     * callout will see the later deadline and reschedule if necessary. */
+    if (pending!=(assembly->packet!=NULL)) parameter_schedule();
     return 0;
 }
 static const struct ble_gatt_svc_def services[]={
@@ -89,12 +95,19 @@ static const struct ble_gatt_svc_def services[]={
         {0}}}, {0}
 };
 /* The NimBLE host owns these policies and callbacks. Never hold an application
- * mutex across a GAP/HCI call. Only a pending negotiation arms the callout. */
+ * mutex across a GAP/HCI call. One callout handles GAP and orphaned fragments. */
 static void parameter_schedule(void) {
     if (!npl_initialized) return;
     if (!ble_enabled) {ble_npl_callout_stop(&parameter_callout);return;}
     uint64_t now=vibe_now(),due=UINT64_MAX;
-    for(unsigned i=0;i<LINK_SLOTS;i++) if(links[i].handle!=BLE_HS_CONN_HANDLE_NONE && links[i].parameters.due && links[i].parameters.due<due) due=links[i].parameters.due;
+    for (unsigned i=0;i<LINK_SLOTS;i++) {
+        ble_link_t *link=&links[i];
+        if (link->handle==BLE_HS_CONN_HANDLE_NONE) continue;
+        uint64_t control=vibe_ble_frame_due(&link->incoming),media=vibe_ble_frame_due(&link->media);
+        if (control<due) due=control;
+        if (media<due) due=media;
+        if (link->parameters.due && link->parameters.due<due) due=link->parameters.due;
+    }
     if(due==UINT64_MAX) {ble_npl_callout_stop(&parameter_callout);return;}
     uint32_t delay=due>now?(uint32_t)(due-now):1;
     ble_npl_callout_reset(&parameter_callout,ble_npl_time_ms_to_ticks32(delay));
@@ -103,18 +116,20 @@ static void parameter_update_event(struct ble_npl_event *event) {
     (void)event;uint64_t now=vibe_now();
     for(unsigned i=0;i<LINK_SLOTS;i++) {
         ble_link_t *link=&links[i];struct ble_gap_conn_desc desc;
-        if(link->handle==BLE_HS_CONN_HANDLE_NONE || !link->parameters.due) continue;
+        if(link->handle==BLE_HS_CONN_HANDLE_NONE) continue;
+        vibe_ble_frame_expire(&link->incoming,now);
+        vibe_ble_frame_expire(&link->media,now);
+        if(!link->parameters.due || now<link->parameters.due) continue;
         if(ble_gap_conn_find(link->handle,&desc)) {link->parameters.due=0;continue;}
         uint8_t tx_phy=0,rx_phy=0;
         if(!ble_gap_read_le_phy(link->handle,&tx_phy,&rx_phy)) {
             xSemaphoreTake(links_mutex,portMAX_DELAY);link->tx_phy=tx_phy;link->rx_phy=rx_phy;xSemaphoreGive(links_mutex);
         }
         if(!vibe_ble_parameters_due(&link->parameters,now,desc.conn_itvl,desc.conn_latency,desc.supervision_timeout)) continue;
-        bool active=link->parameters.streaming;
         struct ble_gap_upd_params params={
-            .itvl_min=active?VIBE_BLE_STREAM_INTERVAL:VIBE_BLE_IDLE_MIN_INTERVAL,
-            .itvl_max=active?VIBE_BLE_STREAM_INTERVAL:VIBE_BLE_IDLE_MAX_INTERVAL,
-            .latency=active?0:VIBE_BLE_IDLE_LATENCY,.supervision_timeout=VIBE_BLE_SUPERVISION};
+            .itvl_min=vibe_ble_interval_min(&link->parameters),
+            .itvl_max=vibe_ble_interval_max(&link->parameters),
+            .latency=VIBE_BLE_IDLE_LATENCY,.supervision_timeout=VIBE_BLE_SUPERVISION};
         int result=ble_gap_update_params(link->handle,&params);
         if(result) {vibe_ble_parameters_observe(&link->parameters,now,result,desc.supervision_timeout);ESP_LOGW("vibe_ble","Parameter request deferred: result=%d attempt=%u",result,link->parameters.attempts);}
     }
@@ -122,15 +137,15 @@ static void parameter_update_event(struct ble_npl_event *event) {
 }
 static void streaming_update_event(struct ble_npl_event *event) {
     (void)event;if(!ready)return;
-    unsigned peer=atomic_load(&streaming_peer);uint64_t now=vibe_now();
+    unsigned intent=atomic_load(&link_intent);uint64_t now=vibe_now();
     for(unsigned i=0;i<LINK_SLOTS;i++)if(links[i].handle!=BLE_HS_CONN_HANDLE_NONE)
-        vibe_ble_parameters_stream(&links[i].parameters,now,links[i].handle==peer);
+        vibe_ble_apply_intent(&links[i].parameters,now,links[i].handle,intent);
     parameter_schedule();
 }
 static void radio_clear(struct ble_npl_event *event) {
     (void)event;
     if (!atomic_load(&radio_ingress))
-        for (unsigned i=0;i<LINK_SLOTS;i++) vibe_ble_media_clear(&links[i].media);
+        for (unsigned i=0;i<LINK_SLOTS;i++) vibe_ble_frame_clear(&links[i].media);
 }
 void vibe_ble_radio_ingress(bool enabled) {
     atomic_store(&radio_ingress,enabled);
@@ -139,9 +154,9 @@ void vibe_ble_radio_ingress(bool enabled) {
     if (!enabled && ble_enabled && ready) ble_npl_eventq_put(nimble_port_get_dflt_eventq(),&radio_clear_event);
     xSemaphoreGive(tx_mutex);
 }
-void vibe_ble_streaming(bool active,uint16_t handle) {
-    unsigned peer=active?handle:UINT16_MAX;
-    if (atomic_exchange(&streaming_peer,peer)==peer || !tx_mutex) return;
+void vibe_ble_link_mode(bool active,uint16_t handle,bool standby,bool long_dual) {
+    unsigned intent=vibe_ble_intent(active,handle,standby,long_dual);
+    if (atomic_exchange(&link_intent,intent)==intent || !tx_mutex) return;
     xSemaphoreTake(tx_mutex,portMAX_DELAY);
     if (ble_enabled && ready) ble_npl_eventq_put(nimble_port_get_dflt_eventq(),&streaming_event);
     xSemaphoreGive(tx_mutex);
@@ -160,7 +175,7 @@ static int gap_event(struct ble_gap_event *event,void *arg) {
             ble_link_t *link=find_link(handle);
             if(link) {
                 uint64_t now=vibe_now();vibe_ble_parameters_start(&link->parameters,now);
-                vibe_ble_parameters_stream(&link->parameters,now,link->handle==atomic_load(&streaming_peer));
+                vibe_ble_apply_intent(&link->parameters,now,link->handle,atomic_load(&link_intent));
             }
             parameter_schedule();
             /* Keep the initial PHY/DLE procedures with the stack. Starting
@@ -243,7 +258,7 @@ static void on_reset(int reason) {
     xSemaphoreTake(links_mutex,portMAX_DELAY);
     for (unsigned i=0;i<LINK_SLOTS;i++) {
         if (links[i].handle!=BLE_HS_CONN_HANDLE_NONE) vibe_ble_disconnected(links[i].handle);
-        vibe_ble_media_clear(&links[i].media);links[i].handle=BLE_HS_CONN_HANDLE_NONE;links[i].subscribed=false;
+        vibe_ble_link_remove(&registry,links[i].handle);
     }
     xSemaphoreGive(links_mutex);
 }

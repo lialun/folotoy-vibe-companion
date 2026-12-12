@@ -60,10 +60,16 @@ int main(void) {
             frame[0]=0x56;frame[1]=255;frame[2]=(offset==0?1:0)|(offset+n==total?2:0);
             frame[3]=total&255;frame[4]=total>>8;frame[5]=offset&255;frame[6]=offset>>8;
             for (unsigned i=0;i<n;i++) frame[i+7]=(uint8_t)(offset+i);
-            bool complete=vibe_ble_frame_feed(&state,frame,n+7,1000);
+            vibe_ble_ingress_t *packet=vibe_ble_frame_feed(&state,frame,n+7,1000);
+            bool complete=packet!=NULL;
+            if (complete) {
+                assert(packet->length==total);
+                for (unsigned i=0;i<total;i++) assert(packet->bytes[i]==(uint8_t)i);
+                free(packet);
+            }
             assert(complete==(offset+n==total));offset+=n;
         }
-        for (unsigned i=0;i<total;i++) assert(state.bytes[i]==(uint8_t)i);
+        assert(!state.packet && !state.used);
     }
     vibe_ble_frame_t state={0};uint8_t part[]={0x56,1,1,2,0,0,0,7},end[]={0x56,1,2,2,0,1,0,8};
     assert(!vibe_ble_frame_feed(&state,part,sizeof(part),1000));
@@ -76,8 +82,21 @@ int main(void) {
         uint8_t bytes[300];random=random*1664525+1013904223;size_t count=random%sizeof(bytes);
         for (size_t j=0;j<count;j++) { random=random*1664525+1013904223;bytes[j]=(uint8_t)(random>>24); }
         if (attempt%3==0 && count>=7) bytes[0]=0x56;
-        (void)vibe_ble_frame_feed(&fuzz,bytes,count,attempt*5ULL);
+        free(vibe_ble_frame_feed(&fuzz,bytes,count,attempt*5ULL));
         assert(fuzz.used<=VIBE_BLE_PACKET_MAX);
     }
+    vibe_ble_frame_clear(&fuzz);
+    assert(!state.packet);
+    assert(!vibe_ble_frame_feed(&connected->incoming,part,0,1));
+    part[3]=2;part[4]=0;
+    assert(!vibe_ble_frame_feed(&connected->incoming,part,sizeof(part),100) && connected->incoming.packet);
+    assert(vibe_ble_frame_due(&connected->incoming)==2101);
+    vibe_ble_frame_expire(&connected->incoming,2100);assert(connected->incoming.packet);
+    vibe_ble_frame_expire(&connected->incoming,2101);assert(!connected->incoming.packet);
+    assert(!vibe_ble_frame_feed(&connected->incoming,part,sizeof(part),2200));
+    assert(!vibe_ble_frame_feed(&connected->media,part,sizeof(part),2200));
+    assert(connected->incoming.packet && connected->media.packet);
+    vibe_ble_link_remove(&registry,1);
+    assert(!connected->incoming.packet && !connected->media.packet);
     puts("BLE registry/framing: restored subscription order, handle reuse, MTU boundaries, audio/control sizes, overflow, overlap and timeout PASS");
 }

@@ -178,7 +178,7 @@ final class AgentCenter:ObservableObject {
         }
         do {
             let r=AgentReceiver()
-            try r.start(quota:{[weak self] in self?.quota.accept($0)},activity:{[weak self] in self?.quota.activity($0)}) { [weak self] in self?.accept($0) }
+            try r.start(center:self)
             receiver=r
             quota.onRefreshRequest={ AgentBridge.requestQuotaRefresh(at:$0) }
             AgentBridge.requestQuotaRefresh()
@@ -209,10 +209,10 @@ final class AgentCenter:ObservableObject {
         let live = (quotaSamples + antigravityDeviceQuotas).filter { !$0.live(at: now).isEmpty }
         deliverQuota?(Array(live.sorted { $0.captured > $1.captured }.prefix(7)))
     }
-    func accept(_ event:AgentEvent,now:TimeInterval=Date().timeIntervalSince1970) {
-        guard event.valid,abs(now-event.created)<15 else { return }
+    @discardableResult func accept(_ event:AgentEvent,now:TimeInterval=Date().timeIntervalSince1970)->AgentReceipt {
+        guard event.valid,abs(now-event.created)<15 else { return .rejected }
         seen=seen.filter{let age=now-$0.value;return age>=0 && age<3}
-        guard seen[event.key]==nil else { return }
+        guard seen[event.key]==nil else { return .duplicate }
         // One interaction can emit both question and permission callbacks.
         // Keep the first immediately; do not delay or extend its one-second window.
         // Missing identities must not combine unrelated sessions.
@@ -224,10 +224,11 @@ final class AgentCenter:ObservableObject {
         if seen.count>128 {
             seen=Dictionary(uniqueKeysWithValues:seen.sorted{$0.value>$1.value}.prefix(128).map{($0.key,$0.value)})
         }
-        guard !suppressed else { return }
+        guard !suppressed else { return .suppressed }
         recent.insert(event,at:0);recent=Array(recent.prefix(12))
-        guard enabled else { return }
+        guard enabled else { return .alertsDisabled }
         deliver?(event)
+        return .accepted
     }
     func change(_ row:AgentIntegration,install:Bool) {
         guard !busy else { return };busy=true;message=""

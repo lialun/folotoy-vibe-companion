@@ -32,9 +32,9 @@ int main(void) {
     assert(vibe_wifi_retry_index(2,1,0)==1 && vibe_wifi_retry_index(2,1,1)==0);
     vibe_wifi_retry_t retry;
     vibe_wifi_retry_reset(&retry,1000);
-    assert(!vibe_wifi_retry_due(&retry,1000,0));
-    assert(vibe_wifi_retry_due(&retry,1000,2));vibe_wifi_retry_started(&retry,1000);
-    assert(!vibe_wifi_retry_due(&retry,2000,2));
+    assert(!vibe_wifi_retry_due(&retry,1000,0,false));
+    assert(vibe_wifi_retry_due(&retry,1000,2,false));vibe_wifi_retry_started(&retry,1000);
+    assert(!vibe_wifi_retry_due(&retry,2000,2,false));
     assert(!vibe_wifi_retry_timeout(&retry,15999,false));assert(vibe_wifi_retry_timeout(&retry,16000,false));
     assert(!vibe_wifi_retry_timeout(&retry,16000,true));
     assert(!vibe_wifi_retry_timeout(&retry,45999,true));
@@ -42,10 +42,10 @@ int main(void) {
     assert(!vibe_wifi_retry_timeout(&retry,999,true));
     vibe_wifi_retry_failed(&retry,16000,2);
     assert(retry.attempt==1 && !retry.round_done);
-    assert(!vibe_wifi_retry_due(&retry,16499,2));assert(vibe_wifi_retry_due(&retry,16500,2));
+    assert(!vibe_wifi_retry_due(&retry,16499,2,false));assert(vibe_wifi_retry_due(&retry,16500,2,false));
     vibe_wifi_retry_started(&retry,16500);vibe_wifi_retry_failed(&retry,17000,2);
     assert(retry.attempt==0 && retry.round_done && retry.round==1 && retry.due==22000);
-    assert(!vibe_wifi_retry_due(&retry,21999,2));assert(vibe_wifi_retry_due(&retry,22000,2));
+    assert(!vibe_wifi_retry_due(&retry,21999,2,false));assert(vibe_wifi_retry_due(&retry,22000,2,false));
     for (unsigned round=0;round<10;round++) {
         uint64_t now=retry.due;
         for (unsigned attempt=0;attempt<5;attempt++) {
@@ -54,6 +54,38 @@ int main(void) {
         }
         assert(retry.attempt==0 && retry.due-now<=60000);
     }
+    assert(retry.quiet_due==retry.due+120000);
+    assert(!vibe_wifi_retry_due(&retry,retry.due,5,true));
+    assert(vibe_wifi_retry_due(&retry,retry.due,5,false));
+    assert(vibe_wifi_retry_due(&retry,retry.quiet_due,5,true));
+    assert(vibe_wifi_retry_wait(&retry,retry.due-500,false,5000)==500);
+    assert(vibe_wifi_retry_wait(&retry,retry.due-500,true,5000)==5000);
+    vibe_wifi_retry_started(&retry,retry.due);
+    assert(vibe_wifi_retry_wait(&retry,retry.due,false,5000)==1000);
+    vibe_wifi_retry_failed(&retry,retry.due+1000,5);
+    assert(!retry.quiet_due && vibe_wifi_retry_wait(&retry,retry.due-499,true,5000)==499);
+    vibe_wifi_retry_reset(&retry,2000);
+    for (unsigned round=0;round<5;++round) {
+        uint64_t start=retry.due;
+        assert(vibe_wifi_retry_due(&retry,start,1,true));
+        vibe_wifi_retry_started(&retry,start);
+        vibe_wifi_retry_failed(&retry,start+100,1);
+        assert(vibe_wifi_retry_at(&retry,true)==start+100+(round==4?180000:vibe_wifi_retry_delay_ms(round)));
+    }
+    /* Compare 60 minutes of absent Wi-Fi with an established BLE owner.
+     * Use identical one-second failed attempts and a single stored profile. */
+    unsigned scans[2]={0};
+    for(unsigned quiet=0;quiet<=1;quiet++) {
+        vibe_wifi_retry_reset(&retry,0);
+        for(uint64_t now=0;now<3600000;now+=1000) {
+            if(!vibe_wifi_retry_due(&retry,now,1,quiet))continue;
+            ++scans[quiet];
+            vibe_wifi_retry_started(&retry,now);
+            vibe_wifi_retry_failed(&retry,now+1000,1);
+        }
+    }
+    assert(scans[1]>0 && scans[1]*2<scans[0]);
+    printf("Absent saved network attempts per simulated hour: normal=%u, blank with BLE=%u\n",scans[0],scans[1]);
     assert(vibe_wifi_retry_delay_ms(0)==5000 && vibe_wifi_retry_delay_ms(1)==10000);
     assert(vibe_wifi_retry_delay_ms(2)==20000 && vibe_wifi_retry_delay_ms(3)==40000);
     assert(vibe_wifi_retry_delay_ms(4)==60000 && vibe_wifi_retry_delay_ms(100)==60000);
