@@ -141,4 +141,8 @@ Cursor 与 Kimi 额度／认证模块改编自 MIT 许可的 [CodexBar](https://
 
 ## Vibe 伴侣 1.1.0 发布插画
 
-[发布图组](../docs/vibe/publication.zh_CN.md)采用 `brand/v110/` 下按 1 至 5 编号的 PNG，依次为语音、提醒、额度、切换电脑、双路传输。插画由内置图像工具为本项目生成，仅用于 GitHub 和社区展示，不打包进固件，无另附第三方素材。
+首版插画采用 `brand/v110/` 下按 1 至 5 编号的 PNG，依次为语音、提醒、额度、切换电脑、双路传输。插画由内置图像工具为本项目生成，仅用于 GitHub 和社区展示，不打包进固件，无另附第三方素材。
+
+## Vibe 伴侣网页素材
+
+`brand/v110-real/` 中的 [1 至 5 号图](../docs/vibe/publication.zh_CN.md)用于社区列表和详情页。设备界面由项目的 LVGL 预览工具生成，Mac 界面来自 SwiftUI 预览，均为示例数据。`mac.png` 是切换电脑与双路连接配图的界面来源。README 使用 `agents.png`、`codex.png`、`claude.png` 和 `dsh.png` 展示原始界面。写实场景图 `desk.png`、`dictation.png`、`two-macs.png` 由内置图像工具参考[官方设备外观](../docs/brand/ai-passport-front.png)和项目界面生成，仅用于说明使用场景，不代表实拍或随附配件。上述素材均不进入固件。

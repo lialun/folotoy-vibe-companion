@@ -2,57 +2,65 @@
 
 # Vibe 伴侣
 
-**按住说话，Mac 打字。交给 AI 的任务做完了，桌边的小屏会亮起来。**
+把 FoloToy AI Passport 变成 Mac 的无线语音输入器。按住说话，松手结束。Codex、Claude Code 等 Agent 完成任务或需要你处理时，设备会亮屏提醒。剩余额度和重置时间也能直接在设备上查看。
 
-[下载 1.1.0 固件和 Mac App](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0) · [三步开始](#三步开始) · [查看玩法](https://ai-passport.folotoy.cn/plays/2174/)
+**[在线安装固件](https://ai-passport.folotoy.cn/plays/2174/)** · **[下载 Mac 客户端](https://github.com/lialun/folotoy-vibe-companion/releases/latest)**
 
-![Vibe 伴侣：语音输入、额度管理](assets/brand/vibe-companion-hero.png)
+![桌边的 AI Passport 显示来自 Studio Mac 的 Codex 任务完成提醒](assets/brand/v110-real/desk.png)
 
-把 Codex、Claude Code、OpenCode Go 等常用 Agent 的剩余额度与任务提醒，集中到桌边的 AI 护照上。用语音表达想法，用小屏掌握额度与任务状态，让注意力留给正在做的事。
+## 第一次使用
 
-## 一台伴侣，跟上你的多电脑工作流
+支持 macOS 13 及以上版本，兼容 Apple Silicon 和 Intel Mac。
 
-家里一台、公司一台，或两台电脑同时开工，Vibe 伴侣都能跟着你切换。最多记住四台已配对电脑，首次确认后保留授权；原电脑释放连接后，另一台自动接续。
+1. **安装固件和客户端。** 打开 [Vibe 伴侣固件页](https://ai-passport.folotoy.cn/plays/2174/)，按网页提示安装固件。再从 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest) 下载并安装 Mac 客户端。
+2. **连接设备。** 蓝牙和 Wi-Fi 都可以单独使用，也可以同时连接。两者都连上时，语音会通过两条路径传输，一路丢失的片段可以由另一路补上。在客户端点“连接”，首次连接时在设备上确认电脑名称。
+3. **按需授权和配置。** 按客户端提示允许蓝牙或局域网访问。要用语音输入，再按[设置指南](docs/vibe/install.zh_CN.md)配置音频、输入法和辅助功能权限。只用 Agent 提醒和额度时可以跳过语音设置。
+4. **接入 Agent。** 在客户端打开“Agent 提醒”，选择常用的 Agent 并安装集成。接入后，设备就能接收任务提醒，并显示该服务提供的额度或余额。
 
-两台电脑并排使用时，在想输入的电脑上按 **Control + Option + K**，即可“切到本机”。快捷键可修改，也能从菜单栏或 App 切换。已配对电脑无需再次在设备上确认，电脑轻提示、设备自动亮屏，输入光标留在原位。
+<details>
+<summary>查看 Mac 客户端的 Agent 设置界面</summary>
 
-其他已配对电脑也能发送 Agent 提醒，弹窗标明来源电脑；录音和尾音发送期间暂缓提醒。电脑名称、提醒开关和配对记录，在 App“设备设置 → 已配对电脑”统一管理。
+![Mac 客户端的 Agent 提醒页面，显示各项集成与安装状态](assets/brand/v110-real/agents.png)
 
-## Wi-Fi 与蓝牙，跟上你的使用环境
+[Agent 接入指南](docs/vibe/agents.zh_CN.md) · [接入自己的 Agent](docs/vibe/agents-custom.zh_CN.md)
 
-家庭网络、办公室局域网，或不便让设备接入 Wi-Fi 的企业网络，都能选择适合的连接方式。**设备连不上公司 Wi-Fi，也能通过蓝牙直接连接电脑**，使用语音输入、回车、Agent 提醒与收音机。
+</details>
 
-Wi-Fi 与蓝牙均支持完整设备通信；两条链路同时可用时，还能协同传输语音。设备连接与电脑上网相互独立，输入法语音识别、收音机和在线额度使用电脑的联网能力。
+## 语音输入与任务提醒
 
-## 双链路协同，安心表达每一个想法
+<table>
+<tr>
+<td width="36%"><img src="assets/brand/v110-real/dictation.png" alt="按住设备上键，屏幕显示正在输入和录音时长"></td>
+<td valign="middle">
 
-围绕多种网络条件重新优化语音传输：增强短时缓存与缺块恢复，减少抖动、临时拥堵造成的中断和漏音。语音优先使用音频缓存，连续表达更可靠。
+**按住说话**
 
-Wi-Fi 与蓝牙同时传输语音，电脑自动合并、去重。一条链路短暂丢包，另一条就能补位；一条断开，只要另一条仍然可用，就能继续承载语音，减少中断与漏字。
+在 Mac 上选中输入框，按住设备上键说话，松开结束。文字由 Mac 上的输入法识别，短按下键可发送回车。
 
-只有 Wi-Fi 或蓝牙时，也有短时缓存与缺块补发。支持两种连接方式，更适配办公室、家中等不同环境。
-启用双链路聚合需同时连接 Wi-Fi 和蓝牙，并使用配套的新版固件与桌面端。
+**接收任务提醒**
 
-## 配套桌面端，让连接与配置更直观
+任务完成、需要审批或等待回答时，设备会亮屏并显示电脑名称、Agent 和提醒内容。需要审批时，回到对应应用处理。
 
-从设备发现、连接确认，到语音配置、Agent 接入，常用设置都集中在配套 App。设备放在手边，配置在电脑上完成。
+**熄屏待机**
 
-![Vibe 伴侣桌面端：连接与语音配置](assets/brand/vibe-companion-desktop.png)
+熄屏后保留已连接的蓝牙和 Wi-Fi，减少重复通信。提醒结束后，设备自动回到待机状态。
 
-## 把注意力留给创作
+</td>
+</tr>
+</table>
 
-| 核心体验 | 为你带来的改变 |
-| --- | --- |
-| 语音输入，表达更自然 | 用语音把想法输入电脑，减少长段文字输入的负担。 |
-| 双链路聚合，表达更连贯 | Wi-Fi 与蓝牙互相补位，减少短暂丢包或单条链路中断对语音的影响。 |
-| 多电脑切换，工作自然接续 | 家里与公司自动接续，两台电脑可用快捷键快速切换。 |
-| 任务提醒，减少来回查看 | 多台已配对电脑都能发送提醒，设备显示来源电脑名称。 |
-| 额度管理，余量一目了然 | 常用 Agent 的剩余额度与重置时间集中展示，自动更新。 |
-| 自由接入，适配你的工作流 | 常用 Agent 一键集成，也能接入自己的 Agent，拓展提醒与额度展示。 |
+## 查看额度
 
-![多款 Agent 额度展示](assets/brand/vibe-companion-quotas.png)
+设备首页会轮播剩余额度、重置时间和账户余额。短按最下方的设置键可以翻页。不同服务提供的数据和提醒类型各有不同。
 
-## Agent 提醒与额度
+<p align="center">
+  <img width="30%" src="assets/brand/v110-real/codex.png" alt="Codex 每周剩余额度与重置时间">
+  <img width="30%" src="assets/brand/v110-real/claude.png" alt="Claude Code 五小时与每周额度">
+  <img width="30%" src="assets/brand/v110-real/dsh.png" alt="DeepSeek 分币种余额">
+</p>
+
+<details>
+<summary>查看支持的 Agent、提醒类型和额度来源</summary>
 
 | Agent | 提醒 | 额度 |
 | --- | --- | --- |
@@ -66,25 +74,47 @@ Wi-Fi 与蓝牙同时传输语音，电脑自动合并、去重。一条链路�
 | ZCode、Gemini CLI、Qwen Code | 支持内置提醒集成，事件范围见文档 | 可通过支持查询的适配器接入真实额度 |
 | 自己的 Agent | 支持本机回调的任务提醒 | 支持百分比、多个窗口、模型额度或金额余额 |
 
-在桌面端安装常用 Agent 集成，沿用已有登录。想接入自己的 Agent，复制 App 内的提示词交给大模型，完成提醒与额度回调适配。
-请将设备固件和各台 Mac 的桌面端一起更新至 1.1.0。[Cursor 和 Kimi Code 接入说明](docs/vibe/native-agents.zh_CN.md)。
-具体字段取决于 Agent 提供的数据，获取不到时安静跳过。[查看接入说明](docs/vibe/agents.zh_CN.md) · [额度说明](docs/vibe/quotas.zh_CN.md)
+[额度说明](docs/vibe/quotas.zh_CN.md) · [Cursor 与 Kimi Code 接入](docs/vibe/native-agents.zh_CN.md)
 
-## 不止工作提醒
+</details>
 
-番茄钟帮你专注，天气随手可看，收音机陪你休息。语音输入时电台暂停，结束后自动恢复。外观、城市、电台和日常设置都能在桌面 App 调整。
+## 切换电脑
 
-## 三步开始
+<table>
+<tr>
+<td valign="middle">
 
-1. **配套升级。** 从 [FoloToy 玩法页](https://ai-passport.folotoy.cn/plays/2174/) 安装最新版设备固件，同时将各台 Mac 的[桌面 App](https://github.com/lialun/folotoy-vibe-companion/releases) 升级至最新版。
-2. **连接。** 选择蓝牙或 Wi-Fi，在电脑点击设备“连接”，再在设备上按键确认。
-3. **开启。** 安装 Agent 集成；语音输入按 App 内引导完成音频和快捷键设置。
+一台设备最多记住四台 Mac，每台只需首次配对时确认。
 
-![蓝牙与 Wi-Fi 连接](assets/brand/vibe-companion-connect.png)
+在想用的 Mac 上，从菜单栏或客户端选择“切到本机”。也可以在“连接与语音”里**自定义切换快捷键**。
 
-[安装与授权](docs/vibe/install.zh_CN.md) · [设备连接](docs/vibe/connections.zh_CN.md) · [功能与按键](docs/vibe/README.zh_CN.md)
+切换成功后，设备会显示当前电脑名称。语音和回车只发给当前电脑，其他已配对的 Mac 仍可发送任务提醒。
 
-当前桌面端支持 macOS 13 及以上，兼容 Apple Silicon 和 Intel。语音识别由兼容的输入法提供。使用时保持电脑唤醒、App 运行；收音机和在线额度由电脑联网获取。
+</td>
+<td width="36%"><img src="assets/brand/v110-real/two-macs.png" alt="两台 Mac 之间的设备显示已连接 Studio Mac"></td>
+</tr>
+</table>
+
+<details>
+<summary>选择连接方式</summary>
+
+- **蓝牙**适合设备不方便加入 Wi-Fi 的场合，可以直接连接附近的 Mac。
+- **Wi-Fi** 适合设备和 Mac 在同一局域网、能互相访问的环境。
+- **同时连接**时，Mac 会把两路语音合并、去重，减少网络波动造成的漏音。
+
+[配网与切换电脑](docs/vibe/connections.zh_CN.md) · [双路语音说明](docs/vibe/voice-dual-link.zh_CN.md)
+
+</details>
+
+## 查看天气、使用番茄钟和收听电台
+
+- **天气** — 在客户端选择城市，短按设备设置键翻页，查看当前天气、未来六小时降雨、空气质量和三日预报。
+- **番茄钟** — 在天气页长按下键进入番茄钟，短按设置键开始、暂停或继续计时。
+- **收音机** — 在客户端把电台加入“我的电台”并保存，在设备上打开“功能 → 收音机”。短按设置键换台，按住上键说话时电台暂停，松开后恢复直播。
+
+使用语音、任务提醒和收音机时，请保持 Mac 唤醒、客户端运行。在线语音识别、额度查询和电台需要 Mac 联网。[查看完整操作指南](docs/vibe/README.zh_CN.md)
+
+*桌面场景为写实示意图，设备和客户端界面使用示例数据。*
 
 ## 开发与贡献
 

@@ -152,4 +152,8 @@ Cursor and Kimi quota/auth modules adapt MIT-licensed code and schemas from [Cod
 
 ## Vibe Companion 1.1.0 release illustrations
 
-The [release gallery](../docs/vibe/publication.md) uses PNGs numbered 1 through 5 in `brand/v110/` for voice, alerts, quotas, switching and dual links. Generated for the project with the built-in image tool for GitHub and the community page only. No firmware inclusion or separate third-party assets.
+The initial illustrations use PNGs numbered 1 through 5 in `brand/v110/` for voice, alerts, quotas, switching and dual links. Generated for the project with the built-in image tool for GitHub and the community page only. No firmware inclusion or separate third-party assets.
+
+## Vibe Companion web artwork
+
+[Images 1 to 5](../docs/vibe/publication.md) in `brand/v110-real/` are for the community listing and detail page. The LVGL preview tool and Mac SwiftUI views render sample data. `mac.png` supplies the switching and connectivity details. The README shows the original interfaces in `agents.png`, `codex.png`, `claude.png` and `dsh.png`. The built-in image generator used the [official hardware reference](../docs/brand/ai-passport-front.png) and app UI to illustrate desk setups in `desk.png`, `dictation.png` and `two-macs.png`. These renders do not depict included accessories or claim to be photographs. No artwork ships in the firmware.

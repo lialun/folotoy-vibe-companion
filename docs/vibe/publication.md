@@ -8,13 +8,15 @@ This page maintains publication copy, artwork and claim boundaries. Refer to the
 
 [GitHub release notes](release-notes.md) · [Community description, instructions and changes](community-copy.md)
 
-The listing for play 2174 shows the cover at about 100 pixels wide. Use these five 1086 × 1448 feature illustrations in order, with the first as the cover.
+The listing for play 2174 shows the cover at about 100 pixels wide. Use these five 1200 × 1600 interface close-ups in order, with the first as the cover.
 
-<img src="../../assets/brand/v110/1-voice.png" width="100" alt="Dictation">
-<img src="../../assets/brand/v110/2-alerts.png" width="100" alt="Alerts">
-<img src="../../assets/brand/v110/3-quota.png" width="100" alt="Quotas">
-<img src="../../assets/brand/v110/4-switch.png" width="100" alt="Switch Macs">
-<img src="../../assets/brand/v110/5-dual.png" width="100" alt="Dual-link audio">
+<img src="../../assets/brand/v110-real/1-voice.png" width="100" alt="Dictation">
+<img src="../../assets/brand/v110-real/2-alerts.png" width="100" alt="Alerts">
+<img src="../../assets/brand/v110-real/3-quota.png" width="100" alt="Quotas">
+<img src="../../assets/brand/v110-real/4-switch.png" width="100" alt="Switch Macs">
+<img src="../../assets/brand/v110-real/5-dual.png" width="100" alt="Dual-link audio">
+
+The cover and gallery show device and Mac interfaces with sample data. Quota pages show balances and reset times. Task events wake the screen. The three lifestyle renders are for the README.
 
 ## Claims to preserve
 
