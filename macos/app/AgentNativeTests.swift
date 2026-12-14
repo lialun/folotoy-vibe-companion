@@ -306,9 +306,54 @@ enum AgentNativeTests {
         writeRows(row("now","auto_review"))
         permission(["requires_user_input":true])
         _=invoke(.codex,"PreToolUse",request.merging(["tool_name":"request_user_input"]){_,new in new})
+        func rollout(source:Any="vscode", thread:String="user", trigger:String?="composer",
+                     id:String=session, turn:String="now", root:String="now") -> String {
+            func line(_ type:String,_ body:[String:Any])->String {
+                let data=try! JSONSerialization.data(withJSONObject:["type":type,"payload":body])
+                return String(decoding:data,as:UTF8.self)+"\n"
+            }
+            var start:[String:Any]=["type":"task_started","turn_id":turn,"root_turn_id":root]
+            if let trigger {
+                start["turn_attribution"]=["turn_trigger":trigger,"turn_id":turn,"root_turn_id":root,"parent_turn_id":NSNull()] as [String:Any]
+            }
+            return line("session_meta",["id":id,"source":source,"thread_source":thread])
+                + line("event_msg",start) + row(turn,"auto_review")
+        }
+        func eligible(_ extra:[String:Any]=[:])->Bool {
+            CodexRollout.isUserCompletion(request.merging(extra){_,new in new},home:home)
+        }
+        for rows in [rollout(source:["subagent":["other":"guardian"]]), rollout(thread:"guardian_review"),
+                     rollout(source:"exec"),rollout(thread:"unknown"),rollout(trigger:"goal"),
+                     rollout(trigger:"future_background_task"),rollout(id:UUID().uuidString),
+                     rollout(root:"parent"),rollout()+rollout(turn:"later",root:"later"),
+                     row("now","user"),"corrupt\n"+rollout()] {
+            writeRows(rows)
+            check(!eligible(),"only a verified interactive root turn may complete")
+        }
+        writeRows(rollout(source:"cli",trigger:nil))
+        check(eligible(),"interactive CLI without turn attribution")
+        writeRows(rollout()+String(repeating:"x",count:600000)+"\n")
+        check(eligible() && !eligible(["stop_hook_active":true]) && !eligible(["turn_id":"old"]),
+              "resumed desktop session with long output, recursive and stale Stops")
+        for extra:[String:Any] in [["transcript_path":NSNull(),"agent_type":NSNull(),"agent_id":NSNull()],
+                                  ["agent_id":"child"],["stop_hook_active":true],["turn_id":"old"]] {
+            let reply=invoke(.codex,"Stop",request.merging(extra){_,new in new})
+            check(reply.trimmingCharacters(in:.whitespacesAndNewlines)=="{}","ignored Stop remains neutral")
+        }
+        wait({events.count>=7},2)
+        check(events.count==7,"hidden and unverified Stops never enter alert IPC")
         _=invoke(.codex,"Stop",request)
         wait({events.count==8},2)
         check(events.suffix(3).map(\.kind)==[.approval,.input,.completed],"explicit human escalation, questions and completion survive auto mode")
+        if let completion=events.last {
+            let center=AgentCenter(preview:true);center.enabled=true
+            let now=completion.created
+            var retry=completion;retry.created+=30
+            check(center.accept(completion,now:now) == .accepted && center.accept(retry,now:now+30) == .duplicate,
+                  "late Stop retry cannot ring twice")
+            let next=AgentEvent(agent:.codex,kind:.completed,session:session,key:AgentEvent.digest("next"),project:"",created:now+31)
+            check(center.accept(next,now:now+31) == .accepted,"next turn on the same thread still rings")
+        }
         withExtendedLifetime(receiver){}
     }
 }

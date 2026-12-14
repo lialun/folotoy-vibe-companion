@@ -12,6 +12,10 @@
 
 ## Unreleased
 
+## v1.1.1 - 2026-12-14
+
+- The Mac app checks the source of Codex completions and suppresses repeated callbacks for the same turn. Background tasks and unverifiable completions stay silent. Keep device firmware 1.1.0.
+
 ## v1.1.0 - 2026-12-12
 
 - **Stay connected with the screen off.** Idle devices keep active Wi-Fi and Bluetooth connections while reducing repeated messages and unnecessary retries. A new task alert wakes the screen. It goes back to sleep when the alert clears.

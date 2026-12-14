@@ -63,7 +63,7 @@ enum AgentTests {
               && modelRows.first?.short == nil && modelRows.first?.weekly == nil,
               "older IDE model quotas do not claim a specific quota window")
         let payload:[String:Any]=["session_id":"session","cwd":"/tmp/project","turn_id":"turn","tool_name":"Bash"]
-        for agent in AgentID.allCases where agent != .antigravity {
+        for agent in AgentID.allCases where agent != .antigravity && agent != .codex {
             let input=agent == .cursor ? payload.merging(["status":"completed","conversation_id":"session","generation_id":"turn"]){_,b in b}:payload
             let event=AgentEvent.parse(agent:agent,event:agent == .cursor ? "stop":agent == .gemini ? "AfterAgent" : "Stop",payload:input)
             check(event?.kind == .completed && event?.project=="project","completion mapping "+agent.rawValue)
@@ -153,7 +153,8 @@ enum AgentTests {
         check(AgentEvent.parse(agent:.claude,event:"Notification",payload:["notification_type":"elicitation_dialog"])?.kind == .input,"real MCP question retained")
         let center=AgentCenter(preview:true);center.enabled=true
         var delivered=0;center.deliver={_ in delivered+=1}
-        let immediate=AgentEvent.parse(agent:.codex,event:"Stop",payload:payload)!
+        check(AgentEvent.parse(agent:.codex,event:"Stop",payload:payload)==nil,"unverified Codex Stop stays silent")
+        let immediate=AgentEvent.parse(agent:.claude,event:"Stop",payload:payload)!
         center.accept(immediate)
         check(delivered==1,"completion delivered synchronously without debounce")
         center.accept(immediate)
@@ -235,7 +236,7 @@ enum AgentTests {
         let replacement=try! Data(contentsOf:endpoint)
         check(old != replacement,"port/token rotate on restart")
         let process=Process();process.executableURL=Bundle.main.executableURL
-        process.arguments=[AgentInstaller.marker,"codex","Stop"]
+        process.arguments=[AgentInstaller.marker,"claude","Stop"]
         var environment=ProcessInfo.processInfo.environment;environment["VIBE_AGENT_ENDPOINT"]=endpoint.path;process.environment=environment
         let input=Pipe(),output=Pipe();process.standardInput=input;process.standardOutput=output
         try! process.run();input.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject:payload));try! input.fileHandleForWriting.close();process.waitUntilExit()

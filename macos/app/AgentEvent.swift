@@ -61,7 +61,9 @@ struct AgentEvent:Codable,Identifiable {
             kind = result
         } else {
             switch name {
-            case "Stop","AfterAgent","completed":kind = .completed
+            case "Stop","AfterAgent","completed":
+                guard agent != .codex || (name == "Stop" && CodexRollout.isUserCompletion(p)) else { return nil }
+                kind = .completed
             case "PermissionRequest","approval":
                 guard agent != .codex || CodexApproval.needsUser(p) else { return nil }
                 kind = .approval
@@ -87,7 +89,8 @@ struct AgentEvent:Codable,Identifiable {
         let cwd=p["cwd"] as? String ?? ""
         let project=String(URL(fileURLWithPath:cwd).lastPathComponent.filter{!$0.isNewline}.prefix(48))
         // The short dedupe window also works for Agents which do not expose turn IDs.
-        let key=digest([agent.rawValue,session,kind.rawValue,turn,request].joined(separator:"|"))
+        let identity = agent == .codex && kind == .completed ? "" : request
+        let key=digest([agent.rawValue,session,kind.rawValue,turn,identity].joined(separator:"|"))
         return AgentEvent(agent:agent,kind:kind,session:session,key:key,project:project)
     }
     private static func antigravityStop(_ payload: [String: Any]) -> AgentKind? {
@@ -160,6 +163,7 @@ final class AgentCenter:ObservableObject {
     private let preview:Bool
     private var receiver:AgentReceiver?
     private var seen:[String:TimeInterval]=[:]
+    private var completedCodexTurns = [String]()
     private var scans=0
     private var nativeStatusSignature=""
     private var nativeCheckInFlight=false
@@ -211,6 +215,9 @@ final class AgentCenter:ObservableObject {
     }
     @discardableResult func accept(_ event:AgentEvent,now:TimeInterval=Date().timeIntervalSince1970)->AgentReceipt {
         guard event.valid,abs(now-event.created)<15 else { return .rejected }
+        // A Stop retry can arrive well outside the short interaction window.
+        let codexStop = event.agent == .codex && event.kind == .completed
+        if codexStop && completedCodexTurns.contains(event.key) { return .duplicate }
         seen=seen.filter{let age=now-$0.value;return age>=0 && age<3}
         guard seen[event.key]==nil else { return .duplicate }
         // One interaction can emit both question and permission callbacks.
@@ -225,6 +232,10 @@ final class AgentCenter:ObservableObject {
             seen=Dictionary(uniqueKeysWithValues:seen.sorted{$0.value>$1.value}.prefix(128).map{($0.key,$0.value)})
         }
         guard !suppressed else { return .suppressed }
+        if codexStop {
+            completedCodexTurns.append(event.key)
+            if completedCodexTurns.count > 128 { completedCodexTurns.removeFirst() }
+        }
         recent.insert(event,at:0);recent=Array(recent.prefix(12))
         guard enabled else { return .alertsDisabled }
         deliver?(event)

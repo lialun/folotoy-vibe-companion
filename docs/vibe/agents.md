@@ -37,6 +37,19 @@ not generate alerts.
 
 See [Cursor and Kimi Code](native-agents.md) for setup, quota access, manual Cursor authorization and verification limits. Kimi preparation alone is not installation; activate it in the native plugin manager.
 
+## Codex completion alerts
+
+[Hidden threads can also emit Stop](https://github.com/openai/codex/issues/56795). The helper checks
+the local rollout header (`session_meta`) and latest `task_started` for a matching interactive
+desktop or CLI root turn. When attribution is present, only composer input, message edits and
+resumed interrupted tasks qualify. Older records without attribution still require matching
+interactive session and turn IDs. Background suggestions, automatic reviews, autonomous goal
+turns and unverifiable completions stay silent. Transcript contents never reach the device.
+
+The app remembers the last 128 accepted Codex completion keys until restart. Ephemeral sessions,
+delayed writes, scan limits or format changes can cause missed alerts. Launch the updated app
+to refresh the helper.
+
 ## Codex approval alerts
 
 Codex can run [PermissionRequest before automatic review](https://github.com/openai/codex/issues/28833).

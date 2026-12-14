@@ -2,7 +2,7 @@
 
 # Install Vibe Companion on Mac
 
-**Update both the firmware and Vibe Companion on each Mac to 1.1.0.** Download both packages from the [same release](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0). A full flash may reset pairings and settings. Save important settings first.
+**Use Vibe Companion for Mac [1.1.1](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.1) with [device firmware 1.1.0](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0).** If your device already runs 1.1.0, update only the Mac app. A full flash may reset pairings and settings. Save important settings first.
 
 Requires **macOS 13+**, on Apple Silicon or Intel. Download the DMG or ZIP from
 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest).

@@ -30,6 +30,16 @@ Hook 可能存在覆盖例外。Stop 只报告自身停止边界，其他插件�
 
 详见 [Cursor 与 Kimi Code](native-agents.zh_CN.md)：安装、额度读取、Cursor 手动授权与验证限制。Kimi 仅准备文件不代表已安装，需在原生插件管理中启用。
 
+## Codex 完成提醒
+
+[隐藏任务也可能触发 Stop](https://github.com/openai/codex/issues/56795)。助手核对本机会话文件首行
+`session_meta` 和最近的 `task_started`，只接受会话和轮次均匹配的桌面或 CLI 交互主任务。
+有轮次来源时，只接受手动输入、编辑消息和恢复中断任务。旧版缺少来源字段时仍须匹配交互会话和轮次。
+后台建议、自动审核、目标自动续跑及无法核实的完成事件保持静默。助手不会把会话文件内容发给设备。
+
+伴侣在内存中记住最近 128 个已接受的 Codex 完成轮次，重启后清空。临时会话、文件尚未写入、
+超出扫描限制或会话格式变化可能导致漏报。启动新版伴侣即可刷新助手。
+
 ## Codex 审批提醒
 
 Codex 可能在[自动审核前触发 PermissionRequest](https://github.com/openai/codex/issues/28833)。
