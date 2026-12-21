@@ -1,19 +1,19 @@
 **简体中文** · [English](release-notes.md)
 
-# Vibe 伴侣 v1.1.1
+# Vibe 伴侣 v1.1.2
 
-**本次仅更新 Mac 客户端。设备固件沿用 [v1.1.0](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0)，已安装该固件的设备无需重新刷机。**
+**仅更新 Mac 客户端。设备固件沿用 [v1.1.0](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0)，已安装该固件的设备无需重新刷机。**
 
-## 减少 Codex 任务完成误报
+## 选择输入法，自动匹配快捷键
 
-伴侣会核对会话和轮次，过滤后台建议、自动审核、目标自动续跑和子任务发出的完成事件。重复收到同一轮的完成回调时，只提醒一次。重启伴侣会清空最近 128 个完成轮次的去重记录。
+- 在“连接与语音 → 本机快捷键”选择微信或豆包输入法，伴侣会读取当前的长按语音快捷键，区分左右修饰键，并更新本机按键。不会改写输入法设置或切换系统输入源。
+- 使用其他输入法时，直接在“其他输入法”录入组合。即使同时安装了微信和豆包，也能保留并切回手动设置。
+- “语音通道”逐项显示长按语音、麦克风和全局唤起状态。已知按键冲突会提示处理。可直接打开对应输入法设置，返回后自动检测。检测能力取决于输入法版本。
 
-如果会话记录缺失、写入延迟或无法识别，伴侣可能跳过真实的完成提醒。请以 Codex 中的任务状态为准。审批和提问继续独立处理。
+## 更新与授权
 
-## 更新方法
+1. 下载 DMG 或 ZIP，核对 `SHA256SUMS.txt`。支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。
+2. 退出旧版，用新版替换“应用程序”中的 Vibe 伴侣，再重新打开。本版使用固定的自签名证书，未经 Apple 公证。
+3. 从旧的临时签名版升级时，可能需要重新授权一次。点“本机快捷键”里的“前往授权”。若开关已开启但仍未生效，请移除旧条目，再从“应用程序”添加当前版本。详见[安装指南](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.2/docs/vibe/install.zh_CN.md)。
 
-1. 下载 DMG 或 ZIP，并用 `SHA256SUMS.txt` 核对文件。支持 macOS 13 及以上的 Apple Silicon 和 Intel Mac。
-2. 退出伴侣，替换“应用程序”中的旧版并重新打开。启动时会更新提醒助手，已有的 Codex 集成可以保留。
-3. 应用采用临时签名，未经 Apple 公证。若 macOS 提示，请确认打开或重新授权。详见[安装指南](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.1/docs/vibe/install.zh_CN.md)和[提醒说明](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.1/docs/vibe/agents.zh_CN.md)。
-
-本地验证覆盖通用安装包、原生 Hook 进程、重复回调和音频播放。尚未验证全新系统安装、Intel 实机运行和设备端提醒。
+在一台 Apple Silicon Mac 上，两个使用同一证书的测试构建覆盖更新并再次启动后保留了辅助功能授权。尚未在全新系统或 Intel 实机上验证，未覆盖所有输入法版本及全局快捷键冲突。

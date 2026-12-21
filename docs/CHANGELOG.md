@@ -12,6 +12,12 @@
 
 ## Unreleased
 
+## v1.1.2 - 2026-12-21
+
+- Match Vibe to WeType or Doubao hold-to-talk shortcuts, flag known conflicts and keep an independent manual combination for other input methods.
+- Review voice settings and permissions under Connection & voice. Mac releases now use a stable signing identity. Migrating from an older build may require one new Accessibility grant.
+- Desktop only. Keep device firmware 1.1.0.
+
 ## v1.1.1 - 2026-12-14
 
 - The Mac app checks the source of Codex completions and suppresses repeated callbacks for the same turn. Background tasks and unverifiable completions stay silent. Keep device firmware 1.1.0.

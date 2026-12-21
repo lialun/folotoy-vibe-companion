@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Keep signing material out of compiler, test and packaging subprocesses.
+sign_archive="${VIBE_RELEASE_P12_BASE64:-}"
+sign_password="${VIBE_RELEASE_P12_PASSWORD:-}"
+unset VIBE_RELEASE_P12_BASE64 VIBE_RELEASE_P12_PASSWORD
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${VIBE_MAC_OUTPUT:-${root}/build/macos}"
 version="${VIBE_VERSION:-$(cat "${root}/version.txt")}"
@@ -51,12 +55,9 @@ package_installation install.md "${app}/Contents/Resources/Installation.md"
 package_installation install.zh_CN.md "${app}/Contents/Resources/Installation.zh_CN.md"
 python3 "${root}/tools/package_notices.py" "${app}/Contents/Resources/THIRD_PARTY_NOTICES.txt"
 cp "${app}/Contents/Resources/THIRD_PARTY_NOTICES.txt" "${out}/THIRD_PARTY_NOTICES.txt"
-if [[ -n "${VIBE_SIGN_IDENTITY:-}" ]]; then
-    codesign --force --options runtime --timestamp --sign "${VIBE_SIGN_IDENTITY}" "${app}"
-else
-    codesign --force --sign - "${app}"
-fi
-codesign --verify --deep --strict "${app}"
+VIBE_RELEASE_P12_BASE64="$sign_archive" VIBE_RELEASE_P12_PASSWORD="$sign_password" \
+    bash "${root}/macos/sign.sh" "${app}"
+unset sign_archive sign_password
 cc -std=c11 -Wall -Wextra -Werror -I"${root}/main/vibe" \
     "${root}/tests/vibe/test_wire.c" "${root}/main/vibe/adpcm.c" \
     "${root}/main/vibe/protocol.c" -lm -o "${out}/objects/wire-vector"

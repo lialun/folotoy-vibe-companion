@@ -15,6 +15,7 @@ enum NativeTests {
         ConnectionTests.run(check)
         ComputerSwitchTests.run(check)
         ShortcutSleepTests.run(check)
+        VoiceSettings.runTests(check)
         VoiceMergeTests.run(check)
         VoiceRepairTests.run(check)
         VoiceFeedbackTests.run(check)

@@ -69,9 +69,16 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    # Only the tag environment may hold release signing credentials.
+    environment: ${{ github.ref_type == 'tag' && 'macos-signing' || 'macos-checks' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build universal Mac app and test native protocol
+        env:
+          VIBE_REQUIRE_RELEASE_SIGNING: ${{ github.ref_type == 'tag' && '1' || '0' }}
+          VIBE_RELEASE_CERT_SHA1: ${{ github.ref_type == 'tag' && vars.VIBE_RELEASE_CERT_SHA1 || '' }}
+          VIBE_RELEASE_P12_BASE64: ${{ github.ref_type == 'tag' && secrets.VIBE_RELEASE_P12_BASE64 || '' }}
+          VIBE_RELEASE_P12_PASSWORD: ${{ github.ref_type == 'tag' && secrets.VIBE_RELEASE_P12_PASSWORD || '' }}
         run: bash macos/build.sh
       - name: Install audio fixture generator
         run: command -v ffmpeg >/dev/null || brew install ffmpeg

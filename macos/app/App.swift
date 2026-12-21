@@ -20,7 +20,12 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         let peers=NSRunningApplication.runningApplications(withBundleIdentifier:Bundle.main.bundleIdentifier ?? "io.github.vibecompanion.mac")
         if !preview,resumed==nil,let existing=peers.first(where:{$0.processIdentifier != ProcessInfo.processInfo.processIdentifier}) { existing.activate(options:[.activateAllWindows]);NSApp.terminate(nil);return }
         let m=AppModel(preview:preview,connectionPaused:resumed?.connectionPaused ?? false);model=m
-        if let resumed=resumed { m.restore(resumed);m.result="快捷键授权已重新载入" }
+        if let resumed {
+            m.restore(resumed)
+            if !Shortcut.permitted {
+                m.permissionHelp="若开关已打开，请移除旧条目，再从「应用程序」添加当前的 Vibe 伴侣。"
+            }
+        }
         m.onPermissionRequested={ [weak self] in self?.permissionReloaded=false;self?.awaitingPermissionReturn=true }
         m.onConnectionRequested={ [weak self] in self?.resumeForUserInteraction() }
         let main=NSMenu()
@@ -119,7 +124,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     private func reloadAfterPermission() {
         guard !sleepResume.waitingForWake else { return }
         guard let m=model,let id=PermissionSessionStore.save(m.permissionSession(visible:awaitingPermissionReturn || window?.isVisible==true)) else {
-            model?.result="授权已开启，但无法保留当前草稿；请保存后重新打开应用";return
+            model?.result="无法保留当前草稿，请保存后重新打开应用以检测权限";return
         }
         permissionReloaded=true;awaitingPermissionReturn=false;m.permissionChecking=true;m.result="正在重新检测快捷键…"
         let powerGeneration=sleepResume.generation

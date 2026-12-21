@@ -14,7 +14,6 @@ enum Palette {
 }
 struct CompanionView:View {
     @ObservedObject var model:AppModel
-    @State private var permissionHelpExpanded=false
     private let sections=[("连接与语音","point.3.connected.trianglepath.dotted"),("设备设置","slider.horizontal.3"),("番茄钟","timer"),("天气","cloud.sun"),("收音机","radio"),("Agent 提醒","bell.badge")]
     var body:some View {
         HStack(spacing:0) {
@@ -26,9 +25,11 @@ struct CompanionView:View {
                         Text(sections[model.tab].0).font(.system(size:25,weight:.semibold))
                     }
                     Spacer()
-                    HStack(spacing:6) { Circle().fill(model.state.connected ? Palette.accent : Palette.muted).frame(width:6,height:6);Text(ConnectionPresentation(phase:model.state.phase,title:"",detail:"").badge).font(.system(size:11,weight:.medium)) }
-                        .padding(.horizontal,11).padding(.vertical,7).background(Palette.surface,in:Capsule())
-                }.padding(.horizontal,28).padding(.top,28).padding(.bottom,22)
+                    HStack(spacing:6) {
+                        Circle().fill(model.state.connected ? Palette.accent : Palette.muted).frame(width:6,height:6)
+                        Text(ConnectionPresentation(phase:model.state.phase,title:"",detail:"").badge).font(.system(size:11,weight:.medium))
+                    }.padding(.horizontal,11).padding(.vertical,7).background(Palette.surface,in:Capsule())
+                }.padding(.horizontal,28).padding(.top,model.tab==0 ? 20 : 28).padding(.bottom,model.tab==0 ? 16 : 22)
                 ScrollView {
                     VStack(alignment:.leading,spacing:16) {
                         if !model.state.error.isEmpty { Label(model.state.error,systemImage:"exclamationmark.circle").font(.callout).foregroundStyle(.orange).textSelection(.enabled) }
@@ -77,49 +78,34 @@ struct CompanionView:View {
         }.padding(20).frame(maxWidth:.infinity,alignment:.leading).background(Palette.surface,in:RoundedRectangle(cornerRadius:14))
             .overlay(RoundedRectangle(cornerRadius:14).stroke(Palette.line,lineWidth:1))
     }
+    private func voicePanel<Content:View>(vertical:CGFloat=16,@ViewBuilder content:()->Content)->some View {
+        VStack(alignment:.leading,spacing:14) {content()}
+            .padding(.vertical,vertical).padding(.horizontal,18).frame(maxWidth:.infinity,alignment:.leading)
+            .background(Palette.surface,in:RoundedRectangle(cornerRadius:14))
+            .overlay(RoundedRectangle(cornerRadius:14).stroke(Palette.line))
+    }
     private var connection:some View {
-        VStack(spacing:16) {
-            card("你的 FoloToy","link") {
-                DeviceConnectionView(model:model)
-            }
-            card("语音通道","waveform") {
-                readiness("音频驱动",detail:model.state.audio ? "已检测到 BlackHole 2ch" : "尚未检测到 BlackHole 2ch",ready:model.state.audio) {
-                    Button("重新检测") { model.retryConnection() }
-                }
-                audioSetup
+        VStack(spacing:14) {
+            voicePanel(vertical:12) {DeviceConnectionView(model:model)}
+            voicePanel {ShortcutSettingsView(model:model)}
+            voicePanel {
+                InputMethodSettingsView(model:model)
                 Divider().overlay(Palette.line)
-                readiness("辅助功能授权",detail:model.state.permission ? "已授权" : "允许设备触发语音输入和回车",ready:model.state.permission) {
-                    if !model.state.permission { Button(model.permissionChecking ? "正在检查…" : "前往授权") { model.requestKeyboardPermission() }.disabled(model.permissionChecking) }
-                }
-                if !model.state.permission {
-                    VStack(alignment:.leading,spacing:8) {
-                        Button { permissionHelpExpanded.toggle() } label: {
-                            HStack(spacing:6) {
-                                Image(systemName:permissionHelpExpanded ? "chevron.down" : "chevron.right")
-                                Text("授权后仍不可用？")
-                                Spacer(minLength:0)
-                            }.padding(.vertical,6).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                            .accessibilityValue(permissionHelpExpanded ? "已展开" : "已折叠")
-                        if permissionHelpExpanded {
-                            Text("在“系统设置 → 隐私与安全性 → 辅助功能”中删除旧条目，再添加“应用程序”中的 Vibe 伴侣。")
-                                .foregroundStyle(Palette.muted).fixedSize(horizontal:false,vertical:true)
-                        }
-                    }.font(.system(size:11))
-                }
-                Divider().overlay(Palette.line)
-                VStack(alignment:.leading,spacing:10) {
-                    HStack {
-                        Text("输入法设置").font(.system(size:12,weight:.medium))
-                        Spacer()
-                        InputMethodSettingsView()
+                HStack(spacing:16) {
+                    Label(model.state.audio ? "BlackHole 2ch 已安装" : "未检测到 BlackHole 2ch",
+                          systemImage:model.state.audio ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(model.state.audio ? Palette.muted : Color.orange)
+                    if model.state.permission {
+                        Label("辅助功能已授权",systemImage:"checkmark.circle.fill").foregroundStyle(Palette.muted)
                     }
-                    Text("在输入法中选择 BlackHole 2ch，并启用“按住说话”。")
-                        .font(.system(size:11)).foregroundStyle(Palette.muted)
-                    ShortcutSettingsView(model:model)
-                }
-
+                    Spacer(minLength:0)
+                    if model.state.audio {
+                        Button("系统麦克风设置") {openSystemMicrophoneSettings()}.buttonStyle(.plain).foregroundStyle(Palette.accent)
+                    }
+                }.font(.system(size:11)).controlSize(.small)
+                if !model.state.audio {audioSetup}
             }
+            voicePanel {ComputerSwitchSettingsView(model:model)}
             if model.state.powerAvailable && model.state.paired {
                 card("待机诊断","bolt.circle") {
                     PowerDiagnosticsView(state:model.state,read:{ model.engine.readPower(reset:$0) },copy:{ report in
@@ -129,6 +115,8 @@ struct CompanionView:View {
                 }
             }
         }
+        .onAppear {model.refreshVoiceSettings()}
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in model.refreshVoiceSettings() }
     }
     private var audioSetup:some View {
         VStack(alignment:.leading,spacing:12) {
@@ -173,7 +161,7 @@ struct CompanionView:View {
                 } icon: { Image(systemName:"restart") }
                     .foregroundStyle(Palette.accent).padding(12).frame(maxWidth:.infinity,alignment:.leading)
                     .background(Palette.accent.opacity(0.08),in:RoundedRectangle(cornerRadius:8))
-                audioSetupStep("③ 确认驱动已加载", "重启后点击“重新检测”，或在系统“声音 → 输入”中查看 BlackHole 2ch。")
+                audioSetupStep("③ 确认驱动已加载", "重启后，在系统“声音 → 输入”中查看 BlackHole 2ch。")
             }
             Button { openSystemMicrophoneSettings() } label: { Label("打开系统麦克风设置",systemImage:"mic") }
                 .buttonStyle(.bordered).controlSize(.small)
@@ -188,13 +176,6 @@ struct CompanionView:View {
         VStack(alignment:.leading,spacing:5) {
             Text(title).font(.system(size:12,weight:.medium))
             Text(detail).font(.system(size:11)).foregroundStyle(Palette.muted).fixedSize(horizontal:false,vertical:true)
-        }
-    }
-    private func readiness<Action:View>(_ title:String,detail:String,ready:Bool,@ViewBuilder action:()->Action)->some View {
-        HStack(spacing:10) {
-            Image(systemName:ready ? "checkmark.circle.fill" : "circle.dashed").foregroundStyle(ready ? Palette.accent : .orange)
-            VStack(alignment:.leading,spacing:4) { Text(title).font(.system(size:12,weight:.medium));Text(detail).font(.system(size:11)).foregroundStyle(Palette.muted).fixedSize(horizontal:false,vertical:true) }
-            Spacer();action().font(.system(size:11)).buttonStyle(.borderless)
         }
     }
     private var device:some View {

@@ -1333,10 +1333,19 @@ final class Engine {
             let id=fallback.pending.keys.first!,entry=fallback.pending[id]!
             fallback.pending[id]=(entry.body,1,Date().addingTimeInterval(-2),entry.kind)
             fallback.tick()
+            // Loopback delivery can trail send() on a nonblocking socket.
+            // Allow up to one second, ignoring unrelated heartbeat packets.
+            let deadline=ProcessInfo.processInfo.systemUptime+1
             var received=false,bytes=[UInt8](repeating:0,count:2048)
-            while true {
+            var ready=pollfd(fd:receiver.descriptor,events:Int16(POLLIN),revents:0)
+            while !received {
+                let remaining=deadline-ProcessInfo.processInfo.systemUptime
+                guard remaining>0 else {break}
+                let status=Darwin.poll(&ready,1,Int32(ceil(remaining*1000)))
+                if status<0 && errno==EINTR {continue}
+                guard status>0 else {break}
                 let count=Darwin.recv(receiver.descriptor,&bytes,bytes.count,0)
-                if count<=0 { break }
+                if count<=0 {break}
                 if let body=(try? JSONSerialization.jsonObject(with:Data(bytes[1..<count]))) as? [String:Any],body["type"] as? String=="power.get" {
                     received=body["id"] as? String==id
                 }

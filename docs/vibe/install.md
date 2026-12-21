@@ -2,7 +2,7 @@
 
 # Install Vibe Companion on Mac
 
-**Use Vibe Companion for Mac [1.1.1](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.1) with [device firmware 1.1.0](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0).** If your device already runs 1.1.0, update only the Mac app. A full flash may reset pairings and settings. Save important settings first.
+**Use Vibe Companion for Mac [1.1.2](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.2) with [device firmware 1.1.0](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.0).** If your device already runs 1.1.0, update only the Mac app. A full flash may reset pairings and settings. Save important settings first.
 
 Requires **macOS 13+**, on Apple Silicon or Intel. Download the DMG or ZIP from
 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest).
@@ -24,15 +24,25 @@ Requires **macOS 13+**, on Apple Silicon or Intel. Download the DMG or ZIP from
    connected together with automatic fallback. Allow local-network/Bluetooth access.
    Computer handover also requires device confirmation; see [Device connections](connections.md).
 4. **Set up voice (optional):** install [BlackHole 2ch](https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg)
-   and [WeType](https://z.weixin.qq.com/). Restart the Mac after installing BlackHole.
-   In the input method, choose BlackHole 2ch
-   as microphone and set hold-to-talk to **left Control + left Option + V**;
-   use the same shortcut in Vibe. Enable the app in **System Settings → Privacy &
+   and an input method that supports hold-to-talk. Restart after installing BlackHole.
+   In **Connection & voice → Local shortcuts**, select [WeType](https://z.weixin.qq.com/)
+   or Doubao to read its current hold shortcut and apply it in Vibe. The **Other input methods**
+   row is always available. Record the same hold shortcut you use in your input method.
+   Vibe remembers the manual combination when you switch away. Detection never changes
+   the system input source or writes to third-party settings.
+   In **Voice channel**, check the hold shortcut, microphone and global activation.
+   Open each supported input method’s settings to resolve conflicts and choose
+   **BlackHole 2ch**. Returning to Vibe rescans both. For other input methods or
+   unsupported versions, verify the settings manually.
+   Enable the app in **System Settings → Privacy &
    Security → Accessibility**. Skip this step for Agent notifications alone.
 
-If Accessibility is enabled after an update but Vibe still reports no permission,
-remove the old entry and add the current app from Applications again.
+When prompted, use the authorization button under Local shortcuts, enable Vibe
+Companion in Accessibility and return to the app to recheck. Moving from a public release
+through v1.1.1 to a fixed signing identity may require one new grant. Only if the switch
+is already on and access still fails, remove the stale entry and add the current
+app from Applications.
 
 Keep the Mac awake and select a text field. Hold device UP to speak, release to
 finish, and tap DOWN for Enter. Closing the window keeps the app in the menu bar;
-Quit stops it. The app does not use Keychain.
+Quit stops it. Device pairing data is stored outside Keychain.

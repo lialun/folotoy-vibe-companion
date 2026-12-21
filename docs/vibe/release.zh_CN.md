@@ -2,11 +2,9 @@
 
 # 构建与分发
 
-本项目**只通过 GitHub Releases 分发**，采用免费的 **ad-hoc 临时签名**。
-不需要购买 Apple 开发者会员，也不需要上架 App Store。安装包未经 Apple 公证，
-首次打开时用户可能需要为 App 单独确认；[安装说明](install.zh_CN.md)包含操作步骤和更新后的权限处理。
-这种签名方式也可公开分发。具体版本的发布状态取决于对应验证记录，包括干净系统
-安装和 Intel 实机检查。
+本项目通过 **GitHub Releases** 分发，无需付费 Apple 会员或上架 App Store。
+免费签名不会获得 Apple 公证，首次打开时可能需要单独确认，详见[安装说明](install.zh_CN.md)。
+正式发布状态以每个版本的验收记录为准。
 
 ## 本地固件
 
@@ -36,6 +34,26 @@ DMG 内包含 App、指向“应用程序”的快捷方式和中英文安装说
 ZIP 是包含同一个 App 的替代下载。App 资源中包含许可及第三方声明。
 `SHA256SUMS.txt` 使用可移植的文件名，默认不使用 Apple 证书或账号秘密。
 
+### 更新与辅助功能授权
+
+临时签名随构建内容变化，macOS 可能要求重新授权。要让本机开发版保持同一身份，
+在开发机执行一次 `bash macos/sign.sh --setup-local`，之后照常执行 `bash macos/build.sh`。
+脚本在登录钥匙串导入不可导出的自签名代码签名密钥，并将证书指纹保存在
+`~/Library/Application Support/Vibe Companion Signing/local.sha1`。保留两者。
+该操作不更改系统信任，也不授予辅助功能权限。只用这台机器签署可信代码。
+
+正式发布使用独立证书。发布维护者可运行一次
+`bash macos/sign.sh --create-release "$HOME/VibeReleaseSigning"`，在仓库外的新目录生成签名材料。
+将 `macos-signing` 环境限制为 `v*` 标签，签名不需要人工审核。`macos-checks` 环境不放密钥。
+将 `signing.p12` 的 Base64 编码和 `password` 内容分别保存为 `macos-signing` 的环境 Secrets
+`VIBE_RELEASE_P12_BASE64`、`VIBE_RELEASE_P12_PASSWORD`，把 `certificate.sha1` 的指纹保存为
+仓库变量 `VIBE_RELEASE_CERT_SHA1`。将签名文件和密码分开安全备份，限制工作流和标签写权限。
+切勿将这些文件加入源码或附件。保留同一身份，不要每次发版重新生成。
+标签构建缺少签名材料或指纹不匹配时停止。未配置签名的开发构建沿用临时签名。
+`bash macos/test-signing.sh` 使用隔离的临时身份验证两个不同程序之间的签名连续性和失败处理。
+从临时签名迁移、切换签名或渠道时可能需要重新授权。验收时应先授权已安装的固定签名版，
+再原位替换为另一份同签名构建，验证实际按键发送权限和设备语音输入。
+
 构建脚本仍保留未来可选的 Developer ID 签名和公证能力，但它不属于这次选定的免费分发流程。
 可选方案需要自己的 [Developer ID](https://developer.apple.com/developer-id/)、钥匙串证书和 `notarytool` 配置：
 
@@ -57,7 +75,7 @@ Release 的独立安装说明附件包含完整连接指南，离开源码目录
 现有工作流执行仓库／主机检查，并构建设备固件和通用 Mac App。
 手动运行只产生可下载的 Actions 构建产物，不发布 Release。
 主动推送 `vMAJOR.MINOR.PATCH` 格式标签（如 `v0.8.4`）后，三类检查／构建全部通过时，**公开包含两端安装包的 Release**。
-只有发布任务有仓库写权限。自动构建的 Mac 包使用临时签名，不使用 Apple 账号秘密。
+只有发布任务有仓库写权限。标签构建使用上方配置的发布签名，分支测试构建使用临时签名。
 `tools/package_release.py` 生成双语安装附件、合并的[发布说明](release-notes.zh_CN.md)，
 以及所有上传文件的校验值。
 

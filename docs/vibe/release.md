@@ -2,13 +2,10 @@
 
 # Build and distribute
 
-This project distributes through **GitHub Releases only**, using free **ad-hoc
-signing**. Neither a paid Apple membership nor App Store submission is required.
-The packages are not Apple notarized. Users may need to approve the individual
-app when first opening it; the [installation guide](install.md) covers this and
-permission changes after updates. This signing method can be used for public
-releases. Final release status depends on the exact version's validation record,
-including clean-machine and physical Intel checks.
+This project distributes through **GitHub Releases** without requiring paid
+Apple membership or App Store submission. Free builds are not Apple notarized.
+First launch may require approval. See the [installation guide](install.md).
+Check the acceptance record for each release before distributing it.
 
 ## Local firmware
 
@@ -44,6 +41,31 @@ The ZIP is an alternative containing the same app. Both include app resources
 with license/third-party notices. `SHA256SUMS.txt` uses portable filenames. Standalone release installation attachments include the full connection guide, so they remain readable without repository-relative links.
 No Apple certificate or account secrets are used by default.
 
+### Updates and Accessibility
+
+Ad-hoc identity changes with the build. To keep a consistent local identity,
+run `bash macos/sign.sh --setup-local` once, then use `bash macos/build.sh` as usual.
+Keep the non-exportable self-signed key in the login keychain and its fingerprint
+in `~/Library/Application Support/Vibe Companion Signing/local.sha1`. This does
+not change system trust or grant Accessibility. Sign only trusted code on this Mac.
+
+For public builds, the maintainer can create a separate identity once with
+`bash macos/sign.sh --create-release "$HOME/VibeReleaseSigning"` in a new directory
+outside the repository. Restrict the `macos-signing` environment to `v*` tags.
+Tag builds do not require manual approval. Keep `macos-checks` empty.
+Store the Base64 encoding of `signing.p12` and the contents
+of `password` as environment secrets `VIBE_RELEASE_P12_BASE64` and
+`VIBE_RELEASE_P12_PASSWORD`. Store the fingerprint from `certificate.sha1` in the
+repository variable `VIBE_RELEASE_CERT_SHA1`. Back up the archive and password separately,
+protect workflow and tag write access, and never include these files in source or
+release assets. Reuse that identity. Missing credentials or a mismatched fingerprint
+stop tag builds. Unsigned development builds fall back to ad-hoc signing.
+`bash macos/test-signing.sh` checks continuity across different executables and
+failure handling with a temporary identity. Migration or switching channels may
+require new consent. For acceptance, grant access to a stable signed build, replace
+it in place with another build signed by the same identity, and check event posting
+and device speech input.
+
 Optional future Developer ID signing and notarization remain supported by the
 build script, but are not part of the selected free release route. That option
 requires your own [Developer ID](https://developer.apple.com/developer-id/),
@@ -68,7 +90,7 @@ The workflow runs repository/host checks and builds firmware and the universal M
 dispatch produces downloadable Actions artifacts without publishing a release.
 An explicitly pushed tag such as `v0.8.4` (`vMAJOR.MINOR.PATCH`) **publishes a release**
 containing both packages after all three validation jobs pass. Only the release job can write repository
-contents. Automatic Mac builds are ad-hoc signed and do not use Apple secrets.
+contents. Tag builds use the release identity when configured. Branch tests use ad-hoc signing.
 `tools/package_release.py` generates bilingual installation attachments, combined
 [release notes](release-notes.md) and checksums for all uploaded payloads.
 

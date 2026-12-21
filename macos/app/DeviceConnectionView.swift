@@ -16,15 +16,25 @@ struct DeviceConnectionView:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
-            HStack {
-                BrandMark(size:40)
-                Text(model.state.message).font(.system(size:15,weight:.medium))
+            HStack(spacing:10) {
+                BrandMark(size:34)
+                VStack(alignment:.leading,spacing:3) {
+                    Text(model.state.connected && !model.state.device.isEmpty ? "FoloToy · "+model.state.device.suffix(4).uppercased() : model.state.message)
+                        .font(.system(size:14,weight:.semibold))
+                    if model.state.connected {
+                        Text([model.state.wifiConnected ? "Wi-Fi 已连接" : "",model.state.bleConnected ? "蓝牙已连接" : ""].filter{!$0.isEmpty}.joined(separator:" · "))
+                            .font(.system(size:11)).foregroundStyle(Palette.muted)
+                    }
+                }
                 Spacer()
                 Button { model.retryConnection() } label: { Label("刷新",systemImage:"arrow.clockwise") }
                     .buttonStyle(.borderless).font(.system(size:11))
-            }
-            if !model.state.devices.isEmpty {
-                ForEach(model.state.devices) { device in
+                if model.state.connected {
+                    Button("断开连接") { model.engine.disconnectDevice() }
+                    Button("解除配对",role:.destructive) { confirmUnpair=true }
+                }
+            }.controlSize(.small).buttonStyle(.bordered)
+            ForEach(model.state.devices.filter { !model.state.connected || $0.id != model.state.device }) { device in
                     Button {
                         if device.id != model.state.device && model.hasUnsavedDeviceEdits { switching=device.id;confirmSwitch=true }
                         else { model.selectDevice(device.id) }
@@ -42,17 +52,12 @@ struct DeviceConnectionView:View {
                         }.padding(10).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                             .background(device.id==model.state.device ? Palette.accent.opacity(0.07) : Palette.background.opacity(0.4),in:RoundedRectangle(cornerRadius:8))
                     }.buttonStyle(.plain).disabled(!(device.hasWiFi || device.hasBLE) || (device.id==model.state.device && (model.state.connected || model.state.connectionRequestActive || model.state.phase == .switching)))
-                }
             }
             if !model.state.detail.isEmpty {
                 Text(model.state.detail).font(.system(size:11)).foregroundStyle(Palette.muted).fixedSize(horizontal:false,vertical:true)
             }
             if !model.state.connectionNotice.isEmpty {
                 Text(model.state.connectionNotice).font(.system(size:11)).foregroundStyle(Palette.accent).fixedSize(horizontal:false,vertical:true)
-            }
-            if model.state.connected {
-                Text([model.state.wifiConnected ? "Wi-Fi 已连接" : "",model.state.bleConnected ? "蓝牙已连接" : ""].filter{!$0.isEmpty}.joined(separator:" · "))
-                    .font(.system(size:11)).foregroundStyle(Palette.muted)
             }
             if !model.state.bluetoothStatus.isEmpty {
                 Text(model.state.bluetoothStatus).font(.system(size:11)).foregroundStyle(Palette.muted)
@@ -68,16 +73,9 @@ struct DeviceConnectionView:View {
             if model.state.connectionRequestActive {
                 Button("取消连接") { model.engine.cancelConnection() }.controlSize(.small).buttonStyle(.bordered)
             }
-            if model.state.connected {
-                HStack {
-                    Button("断开连接") { model.engine.disconnectDevice() }
-                    Button("解除配对",role:.destructive) { confirmUnpair=true }
-                }.controlSize(.small).buttonStyle(.bordered)
-            } else if model.state.paused {
+            if model.state.paused {
                 Button("重新连接") { model.selectDevice(model.state.device) }.controlSize(.small).buttonStyle(.bordered)
             }
-            Divider().overlay(Palette.line)
-            ComputerSwitchSettingsView(model:model)
         }.alert("切换设备？",isPresented:$confirmSwitch) {
             Button("取消",role:.cancel) { switching=nil }
             Button("切换",role:.destructive) { if let id=switching { model.selectDevice(id) };switching=nil }

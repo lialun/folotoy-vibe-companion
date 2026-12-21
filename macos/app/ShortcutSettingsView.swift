@@ -1,33 +1,257 @@
 import SwiftUI
 import AppKit
 
+private struct MethodIcon:View {
+    let url:URL
+    let size:CGFloat
+    var body:some View {
+        Image(nsImage:NSWorkspace.shared.icon(forFile:url.path))
+            .resizable().frame(width:size,height:size).accessibilityHidden(true)
+    }
+}
+
+// Keep the key labels and explanation readable even when selection is blocked.
+private struct VoiceChoiceStyle:ButtonStyle {
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label.opacity(configuration.isPressed ? 0.72 : 1)
+    }
+}
+
+struct ShortcutSettingsView:View {
+    @ObservedObject var model:AppModel
+    @State private var editing=false
+    var body:some View {
+        let options=model.voiceOptions
+        let selected=options.first(where:{$0.selected})
+        VStack(alignment:.leading,spacing:14) {
+            HStack {
+                Label("本机快捷键",systemImage:"keyboard").font(.system(size:15,weight:.semibold))
+                Spacer()
+                Button {model.refreshVoiceSettings()} label: {
+                    Label(model.scanningVoice ? "检测中…" : "重新检测",systemImage:"arrow.clockwise")
+                }.disabled(model.scanningVoice)
+            }.buttonStyle(.plain).foregroundStyle(Palette.accent)
+            if !options.isEmpty {
+                HStack(alignment:.top,spacing:12) {
+                    ForEach(options) { option in
+                        choice(option)
+                    }
+                }
+            }
+            manualRow
+            if model.scanningVoice {
+                Text("正在读取输入法设置…").foregroundStyle(Palette.muted)
+            } else if let selected {
+                if let step=selected.nextStep(connected:model.state.connected,audio:model.state.audio) {
+                    Label(step,systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
+                } else if model.state.permission {
+                    Label("按住设备上键，通过"+selected.method.name+"输入语音，松开结束。",systemImage:"hand.tap")
+                        .foregroundStyle(Palette.muted)
+                }
+            } else if model.manualVoiceActive {
+                if let conflict=model.manualVoiceConflict(model.shortcut) {
+                    Label(conflict,systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            } else if options.filter({VoiceSettings.same($0.settings.hold,model.shortcut)}).count>1 {
+                Label("两个输入法使用同一组合。请在下方打开其中一个的设置，更换长按快捷键。",systemImage:"exclamationmark.triangle")
+                    .foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+            } else {
+                Text("当前按键 "+Shortcut.displayKeys(model.shortcut).joined(separator:" + ")+" 未匹配，请重新选择输入法或手动录入。")
+                    .foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+            }
+            if !model.state.permission {permissionPrompt}
+            if Shortcut.hasElevatedConflictRisk(model.shortcut) {
+                Label(Shortcut.guidance(model.shortcut),systemImage:"exclamationmark.triangle")
+                    .font(.system(size:11)).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+            }
+        }.font(.system(size:12))
+        .sheet(isPresented:$editing) {
+            ShortcutRecorderSheet(original:model.manualVoiceActive ? model.shortcut : "",conflict:model.manualVoiceConflict,save:model.useManualVoice)
+                .onAppear{model.onShortcutRecording?(true)}.onDisappear{model.onShortcutRecording?(false)}
+        }
+    }
+
+    private var permissionPrompt:some View {
+        HStack(spacing:12) {
+            Image(systemName:"hand.raised.fill").font(.system(size:19)).foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:4) {
+                Text("开启辅助功能，才能用设备触发语音输入和回车")
+                    .font(.system(size:13,weight:.semibold)).fixedSize(horizontal:false,vertical:true)
+                Text(model.permissionHelp ?? "在系统设置里打开「Vibe 伴侣」的开关，返回后自动检测。")
+                    .font(.system(size:11)).foregroundStyle(Palette.muted).fixedSize(horizontal:false,vertical:true)
+            }
+            Spacer(minLength:0)
+            Button {model.requestKeyboardPermission()} label: {
+                Label(model.permissionChecking ? "正在检测…" : "前往授权",systemImage:"arrow.up.forward.square")
+                    .font(.system(size:13,weight:.semibold)).foregroundStyle(Palette.background)
+                    .padding(.horizontal,16).frame(height:34)
+                    .background(Palette.accent,in:RoundedRectangle(cornerRadius:8))
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).fixedSize().disabled(model.permissionChecking)
+        }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
+            .background(Color.orange.opacity(0.08),in:RoundedRectangle(cornerRadius:10))
+            .overlay(RoundedRectangle(cornerRadius:10).stroke(Color.orange.opacity(0.32)))
+    }
+
+    private var manualRow:some View {
+        let active=model.manualVoiceActive
+        let saved=model.manualVoiceKey
+        return HStack(spacing:10) {
+            Label("其他输入法",systemImage:"keyboard").fontWeight(.medium)
+            if let saved {
+                ViewThatFits(in:.horizontal) {
+                    ShortcutKeycaps(spec:saved).fixedSize()
+                    Text(Shortcut.displayKeys(saved).joined(separator:" + ")).font(.system(size:11))
+                }
+            }
+            Spacer(minLength:0)
+            if active {
+                Label("当前使用",systemImage:"checkmark.circle.fill")
+                    .font(.system(size:11)).foregroundStyle(Palette.accent)
+            } else if let saved {
+                Button("使用此输入法") {
+                    if !model.useManualVoice(saved) {editing=true}
+                }.accessibilityLabel("使用其他输入法")
+            }
+            Button(saved==nil ? "录入并使用" : "更改快捷键") {editing=true}
+                .accessibilityLabel("录入其他输入法快捷键")
+        }.buttonStyle(.bordered).controlSize(.small).disabled(model.state.recording || model.scanningVoice)
+            .padding(.horizontal,14).frame(minHeight:46)
+            .background(active ? Palette.accent.opacity(0.09) : Palette.background.opacity(0.52),in:RoundedRectangle(cornerRadius:10))
+            .overlay(RoundedRectangle(cornerRadius:10).stroke(active ? Palette.accent.opacity(0.8) : Palette.line))
+    }
+
+    private func choice(_ option:VoiceOption)->some View {
+        let selected=option.selected
+        return Button {model.useVoiceMethod(option.method)} label: {
+            VStack(alignment:.leading,spacing:12) {
+                HStack(spacing:7) {
+                    MethodIcon(url:option.app,size:26)
+                    Text(option.method.name).font(.system(size:13,weight:.semibold))
+                    Spacer(minLength:2)
+                    if selected {
+                        Label("当前使用",systemImage:"checkmark.circle.fill")
+                            .font(.system(size:11,weight:.medium)).foregroundStyle(Palette.accent)
+                    } else if option.issue == nil {
+                        Text("使用此输入法").font(.system(size:11,weight:.medium))
+                            .padding(.horizontal,10).padding(.vertical,5)
+                            .foregroundStyle(Palette.accent).background(Palette.accent.opacity(0.10),in:Capsule())
+                    } else {
+                        Text(option.issue?.contains("冲突")==true ? "按键冲突" : "待核对").font(.system(size:11)).foregroundStyle(.orange)
+                    }
+                }
+                if let key=option.settings.hold {
+                    ViewThatFits(in:.horizontal) {
+                        ShortcutKeycaps(spec:key).fixedSize()
+                        Text(Shortcut.displayKeys(key).joined(separator:" + ")).font(.system(size:11))
+                    }.frame(minHeight:28)
+                } else {
+                    Text("未读取到快捷键").foregroundStyle(Palette.muted).frame(minHeight:28)
+                }
+            }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
+                .background(selected ? Palette.accent.opacity(0.09) : Palette.background.opacity(0.52),in:RoundedRectangle(cornerRadius:10))
+                .overlay(RoundedRectangle(cornerRadius:10).stroke(selected ? Palette.accent.opacity(0.8) : Palette.line,lineWidth:1))
+                .contentShape(Rectangle())
+        }.buttonStyle(VoiceChoiceStyle())
+            .disabled(selected || option.issue != nil || model.scanningVoice || model.state.recording)
+            .accessibilityLabel(option.method.name+"，"+(selected ? "当前使用" : option.issue ?? "使用此输入法"))
+            .accessibilityValue(option.settings.hold.map {Shortcut.displayKeys($0).joined(separator:" + ")} ?? "未知")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 struct InputMethodSettingsView:View {
-    @State private var weType:URL?
+    @ObservedObject var model:AppModel
     @State private var error=""
     var body:some View {
-        VStack(alignment:.leading,spacing:8) {
-            if let app=weType {
-                Button {
-                    let settings=app.appendingPathComponent("Contents/MacOS/WeTypeSettings.app")
-                    guard FileManager.default.fileExists(atPath:settings.path) else {
-                        error="请从微信输入法菜单打开“设置 → 语音输入”。";return
-                    }
-                    error=""
-                    let configuration=NSWorkspace.OpenConfiguration();configuration.arguments=["--ShowVoiceInput"]
-                    NSWorkspace.shared.openApplication(at:settings,configuration:configuration) { _,failure in
-                        if failure != nil { DispatchQueue.main.async { error="打开失败，请从微信输入法菜单打开“设置 → 语音输入”。" } }
-                    }
-                } label: { Label("打开输入法设置",systemImage:"slider.horizontal.3") }
-                    .buttonStyle(.bordered).controlSize(.small)
-            } else {
-                Text("从输入法菜单打开语音设置。").font(.system(size:11)).foregroundStyle(Palette.muted)
+        let options=model.voiceOptions
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Label("语音通道",systemImage:"waveform").font(.system(size:15,weight:.semibold)).foregroundStyle(Palette.accent)
+                Spacer()
+                if !options.isEmpty {
+                    Text("已检测到 \(options.count) 款输入法").foregroundStyle(Palette.muted)
+                }
             }
-            if !error.isEmpty { Text(error).font(.system(size:11)).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true) }
-        }.onAppear(perform:refresh)
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+            if model.manualVoiceActive || options.isEmpty {
+                VStack(alignment:.leading,spacing:5) {
+                    Label("其他输入法 · 手动核对",systemImage:"keyboard").fontWeight(.medium)
+                    Text("请在输入法的语音设置中选择 BlackHole 2ch，开启按住说话，并将快捷键设为 "+Shortcut.displayKeys(model.shortcut).joined(separator:" + ")+"。若不支持全局唤起，请先切换到该输入法。")
+                        .foregroundStyle(Palette.muted).fixedSize(horizontal:false,vertical:true)
+                }
+            }
+            if !options.isEmpty {
+                Grid(alignment:.leading,horizontalSpacing:12,verticalSpacing:10) {
+                    GridRow {
+                        Text("输入法")
+                        Text("长按语音")
+                        Text("麦克风")
+                        Text("全局唤起")
+                        Color.clear.frame(width:1,height:1)
+                    }.font(.system(size:11)).foregroundStyle(Palette.muted)
+                    ForEach(options) { option in
+                        Divider().overlay(Palette.line).gridCellUnsizedAxes(.horizontal)
+                        GridRow {
+                            HStack(spacing:6) {
+                                MethodIcon(url:option.app,size:22)
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(option.method.name).fontWeight(.medium)
+                                    Text(option.selected ? "已匹配" : option.configured ? "配置正常" : "待检查")
+                                        .font(.system(size:10)).foregroundStyle(option.selected ? Palette.accent : Palette.muted)
+                                }
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                            VStack(alignment:.leading,spacing:3) {
+                                check(option.method.voiceMode,ok:option.issue==nil)
+                                Text(option.settings.hold.map {Shortcut.displayKeys($0).joined(separator:" ")} ?? "未读取")
+                                    .font(.system(size:11)).foregroundStyle(Palette.muted)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                            check(option.correctMicrophone ? "BlackHole 2ch" : option.settings.microphone==nil ? "待核对" : "其他麦克风",ok:option.correctMicrophone)
+                                .frame(maxWidth:.infinity,alignment:.leading)
+                            check(option.settings.global==true ? "已开启" : option.settings.global==false ? "已关闭" : "待核对",ok:option.settings.global==true)
+                                .frame(minWidth:66,alignment:.leading)
+                            Button("打开设置") {open(option.method,option.app)}
+                                .buttonStyle(.bordered).controlSize(.small)
+                                .accessibilityLabel("打开"+option.method.name+"设置")
+                        }
+                        if !option.configured {
+                            Text(guidance(option)).font(.system(size:11)).foregroundStyle(.orange)
+                                .fixedSize(horizontal:false,vertical:true).gridCellUnsizedAxes(.horizontal)
+                        }
+                    }
+                }
+            }
+            if !error.isEmpty {Text(error).foregroundStyle(.orange)}
+        }.font(.system(size:12))
     }
-    private func refresh() {
-        weType=NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.tencent.inputmethod.wetype")
+
+    private func check(_ title:String,ok:Bool)->some View {
+        HStack(spacing:5) {
+            Image(systemName:ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(ok ? Palette.accent : Color.orange).accessibilityLabel(ok ? "正常" : "请检查")
+            Text(title)
+        }
+    }
+
+    private func guidance(_ option:VoiceOption)->String {
+        var actions=[String]()
+        if let issue=option.issue {
+            actions.append(issue)
+        }
+        if !option.correctMicrophone {actions.append("麦克风选 BlackHole 2ch")}
+        if option.settings.global != true {actions.append(option.method == .weType ? "检查“快捷键全局生效”" : "检查“全局唤起语音”")}
+        return option.method.name+" → 语音输入 · "+actions.joined(separator:"，")
+    }
+    private func open(_ method:VoiceInputMethod,_ app:URL) {
+        let settings=method.settingsURL(in:app)
+        let fallback="请从"+method.name+"菜单打开语音设置。"
+        guard FileManager.default.fileExists(atPath:settings.path) else {error=fallback;return}
+        error=""
+        let configuration=NSWorkspace.OpenConfiguration()
+        configuration.arguments=method.arguments
+        NSWorkspace.shared.openApplication(at:settings,configuration:configuration) { _,failure in
+            if failure != nil { DispatchQueue.main.async { error=fallback } }
+        }
     }
 }
 
@@ -46,34 +270,6 @@ struct ShortcutKeycaps:View {
         }.accessibilityElement(children:.ignore).accessibilityLabel(labels.joined(separator:" + "))
     }
 }
-struct ShortcutSettingsView:View {
-    @ObservedObject var model:AppModel
-    @State private var editing=false
-    var body:some View {
-        VStack(alignment:.leading,spacing:10) {
-            HStack {
-                VStack(alignment:.leading,spacing:7) {
-                    Text("按住说话快捷键").font(.system(size:11)).foregroundStyle(Palette.muted)
-                    ShortcutKeycaps(spec:model.shortcut)
-                }
-                Spacer()
-                Button("更改快捷键") { editing=true }.buttonStyle(.bordered).controlSize(.small)
-            }
-            Text("与输入法保持一致，注意区分左右键。")
-                .font(.system(size:11)).foregroundStyle(Palette.muted).fixedSize(horizontal:false,vertical:true)
-            if Shortcut.hasElevatedConflictRisk(model.shortcut) {
-                Label(Shortcut.guidance(model.shortcut),systemImage:"exclamationmark.triangle")
-                    .font(.system(size:11)).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
-            }
-        }.padding(14).background(Palette.background.opacity(0.5),in:RoundedRectangle(cornerRadius:9))
-            .sheet(isPresented:$editing) {
-                ShortcutRecorderSheet(original:model.shortcut,conflict:{ value in
-                    ComputerSwitchBinding.parse(model.switchShortcut)?.conflicts(with:value)==true ? "与切到本机的快捷键相同，请换一个组合。":nil
-                }) { value in model.shortcut=value;model.saveShortcut();return true }
-                    .onAppear{model.onShortcutRecording?(true)}.onDisappear{model.onShortcutRecording?(false)}
-            }
-    }
-}
 struct ShortcutRecorderSheet:View {
     let original:String
     var computerSwitch=false
@@ -86,8 +282,8 @@ struct ShortcutRecorderSheet:View {
     @State private var captureGeneration=0
     var body:some View {
         VStack(alignment:.leading,spacing:18) {
-            Text(computerSwitch ? "更改切换电脑快捷键":"更改按住说话快捷键").font(.system(size:19,weight:.semibold))
-            Text(recording ? "按下组合键，Esc 取消。" : computerSwitch ? "在想使用的电脑上按此快捷键。":"确认后保存，并同步输入法设置。")
+            Text(computerSwitch ? "更改切换电脑快捷键":"其他输入法 · 按住说话").font(.system(size:19,weight:.semibold))
+            Text(recording ? (computerSwitch ? "按下组合键，Esc 取消。" : "按下输入法已设置的长按快捷键，注意区分左右键。Esc 取消。") : computerSwitch ? "在想使用的电脑上按此快捷键。":"保存后，请在输入法中手动设置相同组合。")
                 .font(.system(size:12)).foregroundStyle(Palette.muted)
             ZStack {
                 RoundedRectangle(cornerRadius:10).fill(Palette.background)
@@ -176,7 +372,7 @@ struct ComputerSwitchSettingsView:View {
             HStack {
                 VStack(alignment:.leading,spacing:7) {
                     HStack(spacing:5) {
-                        Text("切到本机快捷键")
+                        Text("多台电脑 · 切到本机快捷键")
                         Image(systemName:"questionmark.circle")
                             .accessibilityLabel("切到本机快捷键说明")
                             .help("同时使用两台电脑时，在想使用的电脑上按此快捷键，即可把Vibe伴侣切换到这台电脑。\n两台电脑均需先在设备上完成首次确认。")
@@ -190,10 +386,12 @@ struct ComputerSwitchSettingsView:View {
             if !model.switchShortcutError.isEmpty {
                 Text(model.switchShortcutError).font(.system(size:11)).foregroundStyle(.orange)
             }
-        }.padding(14).background(Palette.background.opacity(0.5),in:RoundedRectangle(cornerRadius:9))
+        }
         .sheet(isPresented:$editing) {
             ShortcutRecorderSheet(original:model.switchShortcut,computerSwitch:true,conflict:{ value in
-                ComputerSwitchBinding.parse(value)?.conflicts(with:model.shortcut)==true ? "与语音输入快捷键相同，请换一个组合。":nil
+                guard let binding=ComputerSwitchBinding.parse(value) else {return "无效组合"}
+                let keys=[model.shortcut,model.manualVoiceKey].compactMap{$0}+model.voiceSettings.values.flatMap { [$0.hold,$0.toggle].compactMap{$0} }
+                return keys.contains(where:binding.conflicts) ? "与语音输入快捷键相同，请换一个组合。":nil
             }) {model.saveSwitchShortcut($0)}
                 .onAppear{model.onShortcutRecording?(true)}.onDisappear{model.onShortcutRecording?(false)}
         }

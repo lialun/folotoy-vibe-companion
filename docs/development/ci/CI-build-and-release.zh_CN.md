@@ -23,9 +23,9 @@
 3. **验证完整固件**：脚本按 `flash_args` 生成的实际偏移逐字节确认 bootloader、partition-table 和 app，确认使用 8 MB Flash，并检查当前配置的分区布局，最后输出 `build/FoloToy-AI-Passport-full.bin`。仓库默认偏移为 `0x0`、`0x8000` 和 `0x10000`；用户自定义分区表时可以改变 app 偏移。
 4. **上传 artifact**：每次成功构建都上传 `FoloToy-AI-Passport-full.bin`。普通分支只有从该分支手动运行 `workflow_dispatch` 才会构建；普通 push 不触发。
 5. **主机检查**：独立 checks job 运行 `./tools/validate.sh --static`，检查仓库、工作流与主机逻辑。
-6. **Mac App**：运行 `bash macos/build.sh`，执行 C／Swift 协议测试，构建 arm64／x86_64 通用 App，临时签名并生成 DMG 和 ZIP。
+6. **Mac App**：运行 `bash macos/build.sh`，执行 C／Swift 协议测试，构建 arm64／x86_64 通用 App，签名并生成 DMG 和 ZIP。标签构建从仓库变量 `VIBE_RELEASE_CERT_SHA1` 和受保护的 `macos-signing` 环境 Secrets `VIBE_RELEASE_P12_BASE64`、`VIBE_RELEASE_P12_PASSWORD` 读取固定签名，使用临时钥匙串并在签名后删除。缺少签名材料或指纹不符时停止标签构建。分支检查使用临时签名。
    上传前生成本地 MP3／AAC／TS 样本，用 `tests/vibe/test_radio_playback.py --executable <已构建的App可执行文件>` 验证安装包中的真实解码、HTTP／HLS／ICY 故障与取消。FFmpeg 仅生成测试样本，不进入安装包，最终用户无需安装。
-7. **标签发布**：前三类检查／构建全部通过后，独立 release job 下载产物，生成双语安装／发布说明及所有文件的校验值，公开 Release。默认使用免费 ad-hoc 签名，不使用付费 Apple 账号或 Apple 密钥，也未经 Apple 公证。
+7. **标签发布**：前三类检查／构建全部通过后，独立 release job 下载产物，生成双语安装／发布说明及所有文件的校验值，公开 Release。默认使用免费签名，不使用付费 Apple 账号或 Apple 密钥，也未经 Apple 公证。
 
 构建 job 只有 `contents: read` 权限；仅 release job 在 tag 发布时获得 `contents: write`。所有 Action 均固定到完整 commit SHA，行尾注释保留对应发布版本，升级时需同时核对 SHA 与版本。
 

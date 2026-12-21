@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
     func changeComputer(_ row:PairedComputer,remove:Bool=false) {computersLoading=true;computerMessage="";engine.changeComputer(row,revision:computerRevision,remove:remove)}
     @Published var loaded=false
     @Published var permissionChecking=false
+    @Published var permissionHelp:String?
     var onPermissionRequested:(()->Void)?
     var onConnectionRequested:(()->Void)?
     var onStateChanged:((ConnectionState)->Void)?
@@ -65,7 +66,9 @@ final class AppModel: ObservableObject {
     func requestKeyboardPermission() {
         onPermissionRequested?()
         Shortcut.requestPermission()
-        NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        if !NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) {
+            permissionHelp="请打开系统设置 → 隐私与安全性 → 辅助功能，开启「Vibe 伴侣」。"
+        }
     }
     func permissionSession(visible:Bool)->PermissionSession {
         PermissionSession(settings:settings,confirmed:confirmedSettings,loaded:loaded,shortcut:shortcut,cityQuery:cityQuery,
@@ -104,6 +107,7 @@ final class AppModel: ObservableObject {
         engine.onState = { [weak self] state in
             guard let self=self else { return }
             if state.paired || (self.state.paired && !state.paired) { self.code="" }
+            if state.permission && self.permissionHelp != nil {self.permissionHelp=nil}
             self.state=state;self.onStateChanged?(state)
         }
         engine.onSwitchResult={ [weak self] message in self?.onSwitchResult?(message) }
@@ -215,13 +219,61 @@ final class AppModel: ObservableObject {
     }
     func retryConnection() {onConnectionRequested?();engine.retry()}
     func retryBluetooth() {onConnectionRequested?();engine.retryBluetooth()}
-    func saveShortcut() {
-        guard ComputerSwitchBinding.parse(switchShortcut)?.conflicts(with:shortcut) != true else {
-            result="与切到本机的快捷键相同，请使用另一组按键";return
+    @Published private(set) var voiceApps=[VoiceInputMethod:URL]()
+    @Published private(set) var voiceSettings=[VoiceInputMethod:VoiceSettings]()
+    @Published private(set) var scanningVoice=false
+    @Published private(set) var voiceSelection=VoiceSelection(defaults:.standard)
+    var manualVoiceActive:Bool {voiceSelection.usesManual(shortcut,options:voiceOptions)}
+    var manualVoiceKey:String? {manualVoiceActive ? shortcut : voiceSelection.manualKey}
+    var voiceOptions:[VoiceOption] {
+        VoiceOption.make(apps:voiceApps,settings:voiceSettings,shortcut:shortcut,switchKey:switchShortcut,source:voiceSelection.source)
+    }
+    private var voiceScan=0
+    func refreshVoiceSettings(selecting method:VoiceInputMethod?=nil) {
+        scanningVoice=true
+        voiceScan+=1
+        let scan=voiceScan
+        let apps=VoiceInputMethod.installed()
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let settings=Dictionary(uniqueKeysWithValues:apps.keys.map { ($0,VoiceSettings.read($0)) })
+            DispatchQueue.main.async { [weak self] in
+                guard let self,self.voiceScan==scan else {return}
+                self.voiceApps=apps
+                self.voiceSettings=settings
+                self.scanningVoice=false
+                if let method {
+                    guard let option=self.voiceOptions.first(where:{$0.method==method}),
+                          option.issue==nil,let key=option.settings.hold else {
+                        self.result="请先核对"+method.name+"的语音设置"
+                        return
+                    }
+                    _=self.saveVoiceShortcut(key,method:method)
+                }
+            }
         }
-        guard !preview else { result="这是界面预览，快捷键不会修改";return }
-        do { try engine.setShortcut(shortcut);result="快捷键已保存，请在输入法中使用相同的「按住说话」快捷键" }
-        catch { result=error.localizedDescription }
+    }
+    func manualVoiceConflict(_ value:String)->String? {
+        VoiceSelection.manualConflict(value,settings:voiceSettings,switchKey:switchShortcut)
+    }
+    func useVoiceMethod(_ method:VoiceInputMethod) {
+        guard !scanningVoice,!state.recording else {return}
+        refreshVoiceSettings(selecting:method)
+    }
+    func useManualVoice(_ value:String)->Bool {
+        if let issue=manualVoiceConflict(value) {result=issue;return false}
+        return saveVoiceShortcut(value,method:nil)
+    }
+    private func saveVoiceShortcut(_ value:String,method:VoiceInputMethod?)->Bool {
+        guard !state.recording else {result="请先结束语音输入";return false}
+        do {
+            if !preview {try engine.setShortcut(value)}
+            let options=voiceOptions
+            voiceSelection.choose(method,key:value,previous:shortcut,options:options)
+            if !preview {voiceSelection.save(to:.standard)}
+            shortcut=value
+            result=preview ? "界面预览，快捷键不会保存" : "已切换到"+(method?.name ?? "其他输入法")+" · "+Shortcut.displayKeys(value).joined(separator:" + ")
+            return true
+        } catch {result=error.localizedDescription;return false}
     }
     struct City: Identifiable,Decodable {
         let id:Int,name:String,latitude:Double,longitude:Double
