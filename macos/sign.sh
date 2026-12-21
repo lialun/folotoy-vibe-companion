@@ -6,7 +6,11 @@ pin_dir="${HOME}/Library/Application Support/Vibe Companion Signing"
 pin_file="$pin_dir/local.sha1"
 tmp="$(mktemp -d)"
 keychain=""
+restore_search=false
 cleanup() {
+    if [[ "$restore_search" == true ]]; then
+        security list-keychains -d user -s "${original_keychains[@]}" || echo "Failed to restore keychain search list" >&2
+    fi
     if [[ -n "$keychain" ]]; then
         security delete-keychain "$keychain" >/dev/null 2>&1 || true
     fi
@@ -93,12 +97,32 @@ elif [[ -n "$fingerprint" || -n "${VIBE_RELEASE_P12_BASE64:-}" || -n "${VIBE_REL
     unset VIBE_RELEASE_P12_BASE64
     keychain="$tmp/release.keychain-db"
     unlock="$(/usr/bin/openssl rand -hex 32)"
+    # Some hosted macOS runners only resolve identities on the user search
+    # list even when codesign is given the keychain explicitly.
+    if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+        security list-keychains -d user > "$tmp/search"
+        original_keychains=()
+        while IFS= read -r path; do
+            [[ -z "$path" ]] || original_keychains+=("$path")
+        done < <(sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//' "$tmp/search")
+        [[ -n "${original_keychains[0]:-}" ]] || fail "Missing runner keychain list"
+        restore_search=true
+    fi
     security create-keychain -p "$unlock" "$keychain"
+    if [[ "$restore_search" == true ]]; then
+        security list-keychains -d user -s "$keychain" "${original_keychains[@]}"
+    fi
     security unlock-keychain -p "$unlock" "$keychain"
     security import "$tmp/identity.p12" -k "$keychain" -P "$VIBE_RELEASE_P12_PASSWORD" -x -T /usr/bin/codesign
     unset VIBE_RELEASE_P12_PASSWORD
     security set-key-partition-list -S apple-tool:,apple: -s -k "$unlock" "$keychain" >/dev/null
-    codesign --force --keychain "$keychain" --timestamp=none --sign "$fingerprint" "$app"
+    identities="$(security find-identity -p codesigning "$keychain")"
+    grep -Fiq "$fingerprint" <<<"$identities" || fail "Pinned identity not found in signing keychain"
+    if [[ "$restore_search" == true ]]; then
+        codesign --force --timestamp=none --sign "$fingerprint" "$app"
+    else
+        codesign --force --keychain "$keychain" --timestamp=none --sign "$fingerprint" "$app"
+    fi
 elif [[ -z "${CI:-}" && -f "$pin_file" ]]; then
     fingerprint="$(cat "$pin_file")"
     validate_pin "$fingerprint"
