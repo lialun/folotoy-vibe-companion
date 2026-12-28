@@ -8,15 +8,15 @@ This page maintains publication copy, artwork and claim boundaries. Refer to the
 
 [GitHub release notes](release-notes.md) · [Community description, instructions and changes](community-copy.md)
 
-The listing for play 2174 shows the cover at about 100 pixels wide. Use these five 1200 × 1600 interface close-ups in order, with the first as the cover.
+The landscape listing for play 2174 shows the cover at about 100 pixels wide. Use these five 1200 × 1600 feature illustrations in order, starting with the cover.
 
-<img src="../../assets/brand/v110-real/1-voice.png" width="100" alt="Dictation">
-<img src="../../assets/brand/v110-real/2-alerts.png" width="100" alt="Alerts">
-<img src="../../assets/brand/v110-real/3-quota.png" width="100" alt="Quotas">
-<img src="../../assets/brand/v110-real/4-switch.png" width="100" alt="Switch Macs">
-<img src="../../assets/brand/v110-real/5-dual.png" width="100" alt="Dual-link audio">
+<img src="../../assets/brand/v113/1-voice.png" width="100" alt="Voice input for coding">
+<img src="../../assets/brand/v113/2-dual.png" width="100" alt="Bluetooth and Wi-Fi audio">
+<img src="../../assets/brand/v113/3-alerts.png" width="100" alt="Coding agent alerts">
+<img src="../../assets/brand/v113/4-quota.png" width="100" alt="AI usage">
+<img src="../../assets/brand/v113/5-mac.png" width="100" alt="Connection and voice settings in the desktop app">
 
-The cover and gallery show device and Mac interfaces with sample data. Quota pages show balances and reset times. Task events wake the screen. The three lifestyle renders are for the README.
+The first four cards are feature illustrations. The fifth shows the desktop app’s interface with sample data. The three lifestyle renders remain in the README.
 
 ## Claims to preserve
 

@@ -8,15 +8,15 @@
 
 [GitHub 发布说明](release-notes.zh_CN.md) · [社区介绍、操作步骤与更新日志](community-copy.zh_CN.md)
 
-玩法 2174 的列表封面宽约 100 像素。以下五张为 1200 × 1600 界面特写，按顺序使用，第一张为封面。
+玩法 2174 在横排列表里的封面宽约 100 像素。以下五张功能示意图均为 1200 × 1600，按顺序使用，第一张为封面。
 
-<img src="../../assets/brand/v110-real/1-voice.png" width="100" alt="语音输入">
-<img src="../../assets/brand/v110-real/2-alerts.png" width="100" alt="任务提醒">
-<img src="../../assets/brand/v110-real/3-quota.png" width="100" alt="额度">
-<img src="../../assets/brand/v110-real/4-switch.png" width="100" alt="切换电脑">
-<img src="../../assets/brand/v110-real/5-dual.png" width="100" alt="双路语音">
+<img src="../../assets/brand/v113/1-voice.png" width="100" alt="语音编程">
+<img src="../../assets/brand/v113/2-dual.png" width="100" alt="蓝牙和 Wi-Fi 双路传输">
+<img src="../../assets/brand/v113/3-alerts.png" width="100" alt="Coding Agent 任务提醒">
+<img src="../../assets/brand/v113/4-quota.png" width="100" alt="AI 额度">
+<img src="../../assets/brand/v113/5-mac.png" width="100" alt="桌面端的连接和语音设置">
 
-封面与配图使用设备和 Mac 界面的示例数据。额度页展示余额和重置时间，亮屏通知用于任务事件。README 的三张写实场景图单独使用。
+前四张是功能插画，第五张展示 桌面端的实际界面，使用示例数据。README 中的三张场景图单独使用。
 
 ## 表述边界
 

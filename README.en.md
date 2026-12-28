@@ -2,15 +2,11 @@
 
 # Vibe Companion · Built for Vibe Coding
 
-> ⚠️ **Install the Vibe Companion Mac app before you start. The core features require the desktop app as well as the firmware.**
->
-> Requires macOS 13 or later · [Download the Mac app](https://github.com/lialun/folotoy-vibe-companion/releases/latest)
-
-**Dictation, coding agent alerts and AI usage tracking in one device.**
+**Dictation, coding agent alerts and AI usage tracking in one device.** These features **require the [Vibe Companion desktop app](https://github.com/lialun/folotoy-vibe-companion/releases/latest)** (currently available for macOS 13 or later).
 
 #### 🎙️ Code by voice
 
-Describe a feature, talk through a design or request changes using a voice input tool such as WeType or Doubao.
+Describe a feature, talk through a design or request changes. Your preferred voice input method turns your words into text.
 
 #### 📶 Bluetooth + Wi-Fi dual-link audio
 
@@ -24,7 +20,7 @@ Built for the network restrictions and patchy Wi-Fi common in offices.
 
 #### 🔔 Coding agent alerts
 
-Choose from 10 built-in coding agent integrations or connect a custom agent. The screen lights up when a task finishes, needs approval or awaits your answer.
+Use built-in integrations for popular coding agents or connect a custom agent. The screen lights up when a task finishes, needs approval or awaits your answer.
 
 #### 📊 AI usage tracking
 

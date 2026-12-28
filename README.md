@@ -2,15 +2,11 @@
 
 # Vibe 伴侣 · 为 Vibe Coding 而生
 
-> ⚠️ **使用前必须安装 Vibe 伴侣 Mac 桌面客户端，仅刷入固件无法使用核心功能。**
->
-> 支持 macOS 13 及以上版本 · [下载桌面客户端](https://github.com/lialun/folotoy-vibe-companion/releases/latest)
-
-**语音输入、Coding Agent 任务提醒、AI 额度监控，一台设备搞定。**
+**语音输入、Coding Agent 任务提醒、AI 额度监控，一台设备搞定。** **需要安装 [Vibe 伴侣桌面端](https://github.com/lialun/folotoy-vibe-companion/releases/latest) 配合使用**（当前支持 macOS 13 及以上）。
 
 #### 🎙️ 用语音编程
 
-说出你的开发需求、设计思路和修改意见，支持微信输入法、豆包输入法等主流语音输入工具。
+说出你的开发需求、设计思路和修改意见，由你常用的语音输入法转成文字。
 
 #### 📶 蓝牙 + Wi-Fi 双路传输
 
@@ -24,7 +20,7 @@
 
 #### 🔔 Coding Agent 任务提醒
 
-支持 10 款主流 Coding Agent，也支持自定义接入。任务完成、等待审批、需要你回答问题时，设备主动亮屏提醒。
+支持主流 Coding Agent，也支持自定义接入。任务完成、等待审批、需要你回答问题时，设备主动亮屏提醒。
 
 #### 📊 AI 额度监控
 
