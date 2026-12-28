@@ -1,5 +1,6 @@
 #pragma once
 #include "model.h"
+#include "update.h"
 #include "voice_diagnostics.h"
 #include "weather.h"
 #include "appearance.h"
@@ -20,8 +21,9 @@ extern "C" {
 #endif
 
 #define VIBE_PORT 33333
-#define VIBE_DISCOVERY_MAX 592
+#define VIBE_DISCOVERY_MAX 608
 typedef struct {
+    vibe_update_view_t update;
     vibe_connection_request_t connection_request;
     bool paired; /* Derived from the trust registry by vibe_snapshot(). */
     bool ble_peer, wifi, peer, audio_ready, hotkey_ready, audio_busy, audio_fault, provisioning;
@@ -86,6 +88,7 @@ bool vibe_provision_connected(void);
 bool vibe_audio_request(unsigned action);
 esp_err_t vibe_audio_init(void);
 void vibe_ui_init(void);
+bool vibe_ui_rendered(void);
 void vibe_ui_refresh(void);
 /* NULL: lock-free capture from the button callback. Non-NULL: controller-only,
  * return a presented frame only when it belongs to this exact request UUID. */

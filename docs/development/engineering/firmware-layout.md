@@ -4,22 +4,17 @@
 
 # Firmware Layout
 
-This repository is a minimal base for user-defined firmware targeting an
-ESP32-C3 with 8 MB Flash. Its default does not reserve product-specific
-identity, OTA, or unused data partitions.
+Vibe Companion retains the legacy NVS and PHY regions on 8 MB flash, with two signed application slots and bootloader rollback.
 
-## Default layout
+| Partition | Offset | Size |
+| --- | ---: | ---: |
+| nvs | 0x9000 | 0x6000 |
+| phy_init | 0xf000 | 0x1000 |
+| ota_0 | 0x10000 | 0x340000 |
+| otadata | 0x350000 | 0x2000 |
+| ota_1 | 0x360000 | 0x340000 |
 
-The default partition table contains exactly:
-
-| Partition | Type/subtype | Offset | Size | Purpose |
-| --- | --- | ---: | ---: | --- |
-| `nvs` | data/NVS | `0x9000` | `0x6000` | ESP-IDF and application key-value storage |
-| `phy_init` | data/PHY | `0xF000` | `0x1000` | PHY initialization data |
-| `factory` | app/factory | `0x10000` | `0x7F0000` | The single application image; all remaining Flash |
-
-The default has no OTA slots. This is a starting point, not a restriction on
-user firmware.
+See [segmented migration and signing](../../vibe/release.md). The 0x352000-byte community image supplies only its ota_0 payload to the inactive slot. The selector changes after verification. Review both USB migration and OTA compatibility for layout changes.
 
 ## Custom layouts
 
@@ -56,6 +51,8 @@ Upload only `build/FoloToy-AI-Passport-full.bin`; the similarly named app-only
 table.
 
 ## Flashing and stored data
+
+The following applies to USB flashing only.
 
 > **No backup of the firmware already installed on the device is required
 > before downloading (flashing) new firmware.** Do not make reading out the

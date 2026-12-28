@@ -5,15 +5,23 @@ private enum TestVoiceFailure:Error {case startup}
 final class TestVoiceOutput:VoicePCMOutput {
     var running=false,reject=false,automaticDrain=true,failStart=false
     private var metrics=VoiceOutputMetrics()
+    private(set) var markers=[Int16]()
     func start() throws {
         running=true;metrics=VoiceOutputMetrics()
         if failStart {throw TestVoiceFailure.startup}
     }
     func append(_ pcm:[Int16])->Bool {
         if reject {metrics.dropped+=pcm.count;return false}
+        if let first=pcm.first {markers.append(first)}
         metrics.appended+=pcm.count
         if automaticDrain {metrics.rendered+=pcm.count} else {metrics.queued+=pcm.count}
         return true
+    }
+    func bridgePress() {
+        let count=VoicePolicy.boundarySamples(queued:metrics.queued,inFlight:metrics.inFlight)
+        metrics.separatorSamples+=count
+        metrics.appended+=count
+        if automaticDrain {metrics.rendered+=count} else {metrics.queued+=count}
     }
     func consume() {metrics.rendered+=metrics.queued;metrics.queued=0}
     func snapshot()->VoiceOutputMetrics {metrics}
@@ -137,6 +145,96 @@ enum VoiceSessionTests {
             }
             check(!voice.active && enters==2,"voice-only lifecycle has no Enter side effect")
         }
+        // Replay the device trace. Starting the next press while the previous
+        // AudioQueue is draining must not discard its in-flight PCM or key up.
+        check(VoicePolicy.boundarySamples(queued:1600,inFlight:320)==7680 &&
+              VoicePolicy.boundarySamples(queued:9600,inFlight:320)==0,
+              "preserve the inter-press pause without extending a full queue")
+        let sink=TestVoiceOutput(),keys=TestVoiceShortcut()
+        sink.automaticDrain=false
+        let rapid=VoiceSession(output:sink,shortcut:keys)
+        var complete=[VoiceSessionResult]()
+        rapid.onFinished={complete.append($0)}
+        var clock=0.0
+        for (i,n) in [52,9,85].enumerated() {
+            let id=UInt64(2001+i)
+            check(rapid.start(start(id,101+i,20+i*2),shortcut:"ctrl+option+v",now:clock),"rapid press accepted")
+            for index in 0..<n {
+                clock+=0.1
+                rapid.accept(frame(id,UInt32(index)),via:.wifi,now:clock)
+                rapid.tick(now:clock)
+                if index<n-1 {sink.consume()}
+            }
+            rapid.end(end(id,n,21+i*2),now:clock)
+            clock+=0.04
+        }
+        for _ in 0..<20 {clock+=0.1;sink.consume();rapid.tick(now:clock)}
+        check(keys.starts==1 && keys.stops==1 && complete.count==1 && complete.last?.clean==true &&
+              complete[0].output.rendered-complete[0].output.separatorSamples==146*1600,"rapid 52/9/85 trace preserves all PCM under one hold")
+
+        // Two releases faster than prefill. Deliver an older tail over BLE
+        // after the next session's first frame and verify actual sample order.
+        let lateSink=TestVoiceOutput(),lateKeys=TestVoiceShortcut()
+        let joined=VoiceSession(output:lateSink,shortcut:lateKeys)
+        var joinedResults=[VoiceSessionResult]()
+        joined.onFinished={joinedResults.append($0)}
+        func marked(_ id:UInt64,_ seq:UInt32,_ first:UInt8)->VoiceFrame {
+            var block=Data(repeating:0,count:VoiceCodec.blockBytes);block[0]=first
+            return VoiceFrame(session:id,sequence:seq,block:block)
+        }
+        _=joined.start(start(5001,301,1),shortcut:"ctrl+option+v",now:0)
+        joined.accept(marked(5001,0,1),via:.wifi,now:0.1)
+        joined.end(end(5001,2,2),now:0.2)
+        _=joined.start(start(5002,302,3),shortcut:"ctrl+option+v",now:0.25)
+        joined.accept(marked(5002,0,3),via:.wifi,now:0.35)
+        joined.tick(now:0.36)
+        joined.accept(marked(5001,1,2),via:.bluetooth,now:0.39)
+        joined.accept(marked(5001,1,2),via:.wifi,now:0.40)
+        joined.end(end(5002,1,4),now:0.45)
+        joined.tick(now:0.75)
+        check(lateSink.markers==[1,2,3] && joinedResults.last?.clean==true && lateKeys.stops==1,
+              "buffered press boundaries preserve order and late copies exactly once")
+        _=joined.start(start(5003,303,5),shortcut:"ctrl+option+v",now:1)
+        joined.accept(marked(5003,0,4),via:.wifi,now:1.1)
+        joined.end(end(5003,1,6),now:1.2)
+        _=joined.start(start(5004,304,7),shortcut:"ctrl+option+v",now:1.3)
+        joined.cancel(reason:"sleep")
+        joined.tick(now:2.5)
+        check(!joined.active && !lateSink.running && lateKeys.stops==2 && joinedResults.last?.clean==false,
+              "sleep clears all transferred tails and releases the single held shortcut")
+
+        // A short middle press can end before any of its blocks arrive. It
+        // must not cancel an earlier tail or submit the earlier Enter intent.
+        for middle in ["empty","late","lost"] {
+            let sink=TestVoiceOutput(),keys=TestVoiceShortcut(),commands=InputCommands()
+            let chain=VoiceSession(output:sink,shortcut:keys)
+            var results=[VoiceSessionResult](),posts=0
+            commands.observe(milliseconds:0,now:0)
+            commands.postEnter={ posts+=1;return true }
+            chain.onStarted={commands.voiceStarted($0)}
+            chain.onFinished={results.append($0);commands.voiceFinished($0,now:1)}
+            _=chain.start(start(6001,501,1),shortcut:"ctrl+option+v",now:0)
+            chain.accept(marked(6001,0,1),via:.wifi,now:0.1)
+            chain.end(end(6001,1,2),now:0.15)
+            _=chain.start(start(6002,502,3),shortcut:"ctrl+option+v",now:0.2)
+            chain.end(end(6002,middle=="empty" ? 0:1,4),now:0.3)
+            commands.receive(key(1,502,0.31,0.33),now:0.33)
+            check(commands.pendingCount==1,"middle press has a pending intent")
+            _=chain.start(start(6003,503,5),shortcut:"ctrl+option+v",now:0.35)
+            check(commands.pendingCount==0,"new press discards earlier Enter")
+            chain.accept(marked(6003,0,3),via:.wifi,now:0.45)
+            chain.end(end(6003,1,6),now:0.50)
+            if middle=="lost" {commands.receive(key(2,503,0.51,0.53),now:0.53)}
+            chain.tick(now:0.72)
+            if middle=="late" {chain.accept(marked(6002,0,2),via:.bluetooth,now:0.75)}
+            chain.tick(now:1)
+            check(sink.markers==(middle=="late" ? [1,2,3]:[1,3]) && !chain.active &&
+                  keys.starts==1 && keys.stops==1 && results.count==1 && posts==0,
+                  "empty or late middle press preserves speech and scoped commands")
+            check(results.last?.clean==(middle != "lost") && results.last?.missing==(middle=="lost" ? 1:0),
+                  "an entirely missing tail expires, reports loss and blocks Enter")
+        }
+
         testPCMRing(check)
         let overflow=VoiceSession(output:TestVoiceOutput(),shortcut:TestVoiceShortcut())
         var overflowResult:VoiceSessionResult?

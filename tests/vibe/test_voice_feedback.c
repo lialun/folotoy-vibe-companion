@@ -38,7 +38,56 @@ static void healthy_carrier_with_feedback(void) {
         assert(count==200 && tx.sent[healthy]==200 && tx.recording);
     }
 }
+static void controller_backpressure(void) {
+    vibe_voice_tx_t tx;
+    vibe_voice_tx_slot_t slots[12];
+    uint8_t body[VIBE_VOICE_BODY];
+    vibe_voice_tx_ticket_t ticket;
+    vibe_voice_tx_begin(&tx,slots,12,123,7);
+    tx.feedback=true;
+    enqueue(&tx,0);
+    assert(vibe_voice_tx_take(&tx,0,0,body,&ticket));
+    vibe_voice_tx_complete(&tx,&ticket,0,V_VOICE_SUBMITTED);
+    // First field capture: 16 ACL submissions but only four completions.
+    vibe_voice_tx_observe_ble(&tx,16,4,10);
+    assert(!vibe_voice_tx_take(&tx,1,20,body,&ticket));
+    assert(slots[0].pending==V_VOICE_BLE && slots[0].tries[1]==0);
+    vibe_voice_feedback_t ack={.session=123,.id=1,.received=1};
+    assert(vibe_voice_tx_feedback(&tx,&ack,7) && !vibe_voice_tx_pending(&tx));
+    enqueue(&tx,1);
+    assert(vibe_voice_tx_take(&tx,0,100,body,&ticket));
+    vibe_voice_tx_complete(&tx,&ticket,100,V_VOICE_SUBMITTED);
+    vibe_voice_tx_observe_ble(&tx,16,4,300);
+    assert(!vibe_voice_tx_take(&tx,1,339,body,&ticket));
+    // Even a stalled controller cannot suppress an unconfirmed backup indefinitely.
+    assert(vibe_voice_tx_take(&tx,1,340,body,&ticket) && ticket.sequence==1);
+    vibe_voice_tx_complete(&tx,&ticket,340,V_VOICE_SUBMITTED);
+    enqueue(&tx,4);
+    assert(vibe_voice_tx_take(&tx,0,400,body,&ticket));
+    vibe_voice_tx_complete(&tx,&ticket,400,V_VOICE_NOT_SUBMITTED);
+    assert(vibe_voice_tx_take(&tx,1,400,body,&ticket));
+    vibe_voice_tx_complete(&tx,&ticket,400,V_VOICE_PARTIAL);
+    assert(vibe_voice_tx_take(&tx,0,420,body,&ticket));
+    vibe_voice_tx_complete(&tx,&ticket,420,V_VOICE_SUBMITTED);
+    assert(vibe_voice_tx_take(&tx,1,420,body,&ticket)); // complete an in-flight prefix
+    vibe_voice_tx_complete(&tx,&ticket,420,V_VOICE_SUBMITTED);
+    enqueue(&tx,5);
+    assert(vibe_voice_tx_take(&tx,0,500,body,&ticket));
+    vibe_voice_tx_complete(&tx,&ticket,500,V_VOICE_SUBMITTED);
+    assert(!vibe_voice_tx_take(&tx,1,500,body,&ticket));
+    assert(vibe_voice_tx_repair(&tx,123,5,2,500,1));
+    assert(vibe_voice_tx_take(&tx,1,500,body,&ticket) && ticket.repair);
+    vibe_voice_tx_complete(&tx,&ticket,500,V_VOICE_SUBMITTED);
+    vibe_voice_tx_observe_ble(&tx,17,32,550);
+    assert(tx.hci_pending==0); // completions include other handles
+    enqueue(&tx,6);
+    assert(vibe_voice_tx_take(&tx,0,600,body,&ticket));
+    vibe_voice_tx_complete(&tx,&ticket,600,V_VOICE_SUBMITTED);
+    assert(vibe_voice_tx_take(&tx,1,600,body,&ticket)); // immediate mirroring restored
+}
+
 int main(void) {
+    controller_backpressure();
     healthy_carrier_with_feedback();
     vibe_voice_tx_t tx;vibe_voice_tx_slot_t slots[30];
     vibe_voice_tx_begin(&tx,slots,30,123,7);tx.feedback=true;tx.retention_ms=3000;

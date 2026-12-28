@@ -22,7 +22,7 @@ from pathlib import Path
 
 # Standalone verification must not create a tools/__pycache__ as a side effect.
 sys.dont_write_bytecode = True
-from verify_firmware import FLASH_SIZE, REQUIRED_IMAGES, verify_firmware_layout
+from verify_firmware import FLASH_SIZE, REQUIRED_IMAGES, verify_firmware_layout, verify_flash_size
 
 
 APP = "FoloToy-AI-Passport"
@@ -124,7 +124,7 @@ def parse_flash_args(raw: bytes) -> dict[str, int]:
         if not name.endswith(".bin") or name in images or not 0 <= offset < FLASH_SIZE:
             raise ValueError(f"invalid or duplicate flash_args image: {name}")
         images[name] = offset
-    if options.get("--flash_size") != "8MB":
+    if options.get("--flash_size") not in ("8MB", "keep"):
         raise ValueError("flash_args must select the required 8 MB flash size")
     if any(name not in images for name in REQUIRED_IMAGES):
         raise ValueError("flash_args is missing required images")
@@ -169,6 +169,7 @@ def inspect_build(directory: Path) -> tuple[dict, dict[str, bytes]]:
         raise ValueError(f"build directory does not exist: {directory}")
     artifacts = {name: read_artifact(directory, name) for name in ARTIFACTS}
     offsets = parse_flash_args(artifacts["flash_args"])
+    verify_flash_size(artifacts["flash_args"].decode(), artifacts[REQUIRED_IMAGES[0]], artifacts[REQUIRED_IMAGES[2]])
     # Extra partition images are not copied separately, but their contents may
     # remain in the full image. Reject symlink paths even though these entries
     # are never opened or executed; no firmware contents are sanitized here.

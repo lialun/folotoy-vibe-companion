@@ -8,6 +8,8 @@
 
 ![桌边的 AI Passport 显示来自 Studio Mac 的 Codex 任务完成提醒](assets/brand/v110-real/desk.png)
 
+**已有设备升级至 1.1.3**　先更新 [Mac 客户端](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.3)。设备已有“系统更新”时，从“设备设置 → 系统更新”检查，确认后才会安装。旧版 Vibe 没有该入口时，请先[用 USB 分段迁移](docs/vibe/release.zh_CN.md)，避免完整刷机覆盖配置和配对。
+
 ## 第一次使用
 
 支持 macOS 13 及以上版本，兼容 Apple Silicon 和 Intel Mac。

@@ -6,12 +6,14 @@ struct VoiceOutputMetrics {
 #endif
     var appended=0,rendered=0,underrun=0,dropped=0,highWater=0,queued=0,inFlight=0
     var interruptions=0,interruptedSamples=0,longestInterruption=0
+    var separatorSamples=0
 }
 
 protocol VoicePCMOutput:AnyObject {
     var running:Bool {get}
     func start() throws
     @discardableResult func append(_ pcm:[Int16])->Bool
+    func bridgePress()
     func snapshot()->VoiceOutputMetrics
     func stop()
 }
@@ -49,6 +51,12 @@ final class VoiceSession {
         var lastAudio:TimeInterval
         var phase:Phase = .capturing
         var merge:VoiceMerge?
+        // Only a normal release can transfer pending audio to a consecutive
+        // press. Each link still has its own session/sequence namespace.
+        var tails:[(merge:VoiceMerge,firstFrameUntil:TimeInterval)]=[]
+        var binding=""
+        var priorAccepted=0
+        var tailFault=false
         var repair:VoiceRepairTracker?
         var feedback:VoiceFeedbackTracker?
         var legacySequence:UInt8?
@@ -120,30 +128,58 @@ final class VoiceSession {
             guard !active else {return false}
             session=nil
         }
-        cancel(reason:"replaced")
-        beforeStart?()
         let value=Recording(identity:VoiceIdentity(session:session,request:request),now:now)
-        // Admission owns cleanup even before output/shortcut startup finishes.
-        // Partial startup follows the same cancellation path as a live session.
-        recording=value
-        do {
-            try output.start()
-            guard try shortcut.start(spec) else {cancel(reason:"input-unavailable");return false}
-        } catch {
-            onError?(error.localizedDescription)
-            cancel(reason:"startup-failed")
-            return false
+        value.binding=spec
+        var prefill=VoicePolicy.prefill
+        if let old=recording,session != nil,let previous=old.identity.request,
+           request == (previous == UInt32.max ? 1 : previous+1),
+           old.binding==spec,output.running,case .draining(let deadline,true)=old.phase,now<deadline,
+           let merge=old.merge,old.tails.count<VoicePolicy.maxTails,
+           old.accepted>0 || old.priorAccepted>0 || !old.tails.isEmpty || merge.remainingAfterEnd>0 {
+            // The device is already recording again. Keep the same AudioQueue
+            // and held shortcut. Reopening either one drops the previous tail.
+            rememberClosed(merge.session)
+            value.tails=old.tails
+            if !merge.complete {
+                // An end event may beat all its audio. The old sender's
+                // repair history is gone once another capture starts.
+                value.tails.append((merge,min(deadline,now+VoicePolicy.prefill)))
+            } else if old.accepted>0 && value.tails.isEmpty {output.bridgePress()}
+            value.priorAccepted=old.priorAccepted+old.accepted
+            value.tailFault=old.tailFault || old.missing>0 || merge.lateFirst>0
+            value.activity=old.activity
+            let queued=output.snapshot()
+            // The first press already paid the startup prefill. A second
+            // prefill can starve an almost-drained queue between presses.
+            prefill=0
+            log?("Voice continued prior_frames=\(value.priorAccepted) tail_samples=\(queued.queued+queued.inFlight)")
+            recording=value
+        } else {
+            cancel(reason:"replaced")
+            beforeStart?()
+            // Partial startup follows the same cancellation path as a live session.
+            recording=value
+            do {
+                try output.start()
+                guard try shortcut.start(spec) else {cancel(reason:"input-unavailable");return false}
+            } catch {
+                onError?(error.localizedDescription)
+                cancel(reason:"startup-failed")
+                return false
+            }
         }
         if let session {
             let history=body["voiceRepair"] as? Int ?? 0
             let count=VoiceControl.repairHistory.contains(history) ? history:0
-            value.merge=VoiceMerge(session:session,repairHistory:count)
+            value.merge=VoiceMerge(session:session,repairHistory:count,prefill:prefill)
             if count>0 {
                 value.repair=VoiceRepairTracker(started:now,history:count)
                 if body["voiceFeedback"] as? Int==1 {value.feedback=VoiceFeedbackTracker()}
             }
         }
-        value.activity=ProcessInfo.processInfo.beginActivity(options:Self.activityOptions,reason:"Streaming voice input")
+        if value.activity==nil {
+            value.activity=ProcessInfo.processInfo.beginActivity(options:Self.activityOptions,reason:"Streaming voice input")
+        }
         legacyLoss.reset(now:Date())
         onStarted?(value.identity)
         log?("Voice started session=\(session.map{String(format:"%016llx",$0)} ?? "legacy") request=\(request.map{String($0)} ?? "legacy")")
@@ -159,6 +195,14 @@ final class VoiceSession {
 
     func accept(_ frame:VoiceFrame,via source:ConnectionTransport,now:TimeInterval) {
         guard let value=recording else {return}
+        if frame.session != value.identity.session {
+            if let index=value.tails.firstIndex(where:{$0.merge.session==frame.session}),
+               value.tails[index].merge.accept(frame,via:source,now:now) {
+                value.priorAccepted+=1
+                onProgress?(1,0)
+            }
+            return
+        }
         let before=value.merge?.missing ?? 0
         guard value.merge?.accept(frame,via:source,now:now)==true else {return}
         let lost=(value.merge?.missing ?? 0)-before
@@ -216,27 +260,28 @@ final class VoiceSession {
         if let previous=value.clockAt {value.maxClockGap=max(value.maxClockGap,now-previous)}
         value.clockAt=now
         requestRepair(value,now:now)
-        if var merge=value.merge {
-            let before=merge.missing
-            let pending=output.snapshot()
-            let free=max(0,VoicePolicy.pcmCapacity-pending.queued)
-            let frames=merge.drain(now:now,maximum:free/VoiceCodec.blockSamples,
-                queuedDuration:Double(pending.queued+pending.inFlight)/VoiceCodec.sampleRate)
-            value.merge=merge
-            value.missing+=merge.missing-before
-            if merge.missing>before {onProgress?(0,merge.missing-before)}
-            for frame in frames {
-                let pcm:[Int16]?
-                switch frame {
-                case .audio(let block,_):
-#if VIBE_VOICE_BENCH
-                    VoiceBenchRun.current?.played(block)
-#endif
-                    pcm=VoiceCodec.decode(block.block)
-                case .silence:pcm=[Int16](repeating:0,count:VoiceCodec.blockSamples)
-                }
-                guard let pcm,output.append(pcm) else {cancel(reason:"output-overflow");return}
+        // Fill from the oldest released utterance first. Never let a gap
+        // in its last packet be filled by the new session's sequence zero.
+        while !value.tails.isEmpty {
+            if value.tails[0].merge.accepted==0 {
+                guard now>=value.tails[0].firstFrameUntil else {break}
+                // Without a first packet, normal prefill never starts. Mark
+                // the missing utterance and let subsequent speech play.
+                let lost=value.tails.removeFirst().merge.remainingAfterEnd
+                value.missing+=lost
+                value.tailFault=true
+                onProgress?(0,lost)
+                continue
             }
+            guard pump(&value.tails[0].merge,now:now,recording:value) else {return}
+            guard value.tails[0].merge.complete else {break}
+            let tail=value.tails.removeFirst().merge
+            output.bridgePress()
+            if tail.missing>0 || tail.lateFirst>0 {value.tailFault=true}
+        }
+        if value.tails.isEmpty, var merge=value.merge {
+            guard pump(&merge,now:now,recording:value) else {return}
+            value.merge=merge
         }
         updateFeedback(value,now:now)
         switch value.phase {
@@ -244,10 +289,33 @@ final class VoiceSession {
             if now-value.lastAudio>VoicePolicy.audioTimeout {cancel(reason:"audio-timeout")}
         case .draining(let deadline,let normal):
             let sourceDrained=value.merge?.complete ?? true
-            if sourceDrained && output.isDrained {
+            if value.tails.isEmpty && sourceDrained && output.isDrained {
                 finish(reason:normal ? "released":"device-aborted",normal:normal)
             } else if now>=deadline {cancel(reason:"tail-timeout")}
         }
+    }
+
+    private func pump(_ merge:inout VoiceMerge,now:TimeInterval,recording value:Recording)->Bool {
+        let before=merge.missing
+        let pending=output.snapshot()
+        let free=max(0,VoicePolicy.pcmCapacity-pending.queued)
+        let frames=merge.drain(now:now,maximum:free/VoiceCodec.blockSamples,
+            queuedDuration:Double(pending.queued+pending.inFlight)/VoiceCodec.sampleRate)
+        value.missing+=merge.missing-before
+        if merge.missing>before {onProgress?(0,merge.missing-before)}
+        for frame in frames {
+            let pcm:[Int16]?
+            switch frame {
+            case .audio(let block,_):
+#if VIBE_VOICE_BENCH
+                VoiceBenchRun.current?.played(block)
+#endif
+                pcm=VoiceCodec.decode(block.block)
+            case .silence:pcm=[Int16](repeating:0,count:VoiceCodec.blockSamples)
+            }
+            guard let pcm,output.append(pcm) else {cancel(reason:"output-overflow");return false}
+        }
+        return true
     }
 
     private func requestRepair(_ value:Recording,now:TimeInterval) {
@@ -290,15 +358,15 @@ final class VoiceSession {
         output.stop()
         if normal {updateFeedback(value,now:ProcessInfo.processInfo.systemUptime,finished:true)}
         if let activity=value.activity {ProcessInfo.processInfo.endActivity(activity)}
-        let clean=normal && value.accepted>0 && value.missing==0 &&
-            (value.merge?.missing ?? 0)==0 && metrics.dropped==0 &&
+        let clean=normal && !value.tailFault && value.accepted>0 && value.missing==0 &&
+            (value.merge?.missing ?? 0)==0 && metrics.dropped==0 && metrics.rendered==metrics.appended &&
             (value.merge?.lateFirst ?? 0)==0 && metrics.queued==0 && metrics.inFlight==0
         if let merge=value.merge {
             log?("Voice merge accepted=\(merge.accepted) received=\(merge.received) duplicate=\(merge.duplicates) late_first=\(merge.lateFirst) missing=\(merge.missing) wifi_copies=\(merge.wifiCopies) ble_copies=\(merge.bleCopies) wait_ms=\(Int(merge.maxWait*1000))")
         }
-        log?("Voice stopped reason=\(reason) clean=\(clean) appended=\(metrics.appended) rendered=\(metrics.rendered) discarded=\(metrics.dropped) clock_gap_ms=\(Int(value.maxClockGap*1000)) output_gaps=\(metrics.interruptions) output_gap_ms=\(Int(Double(metrics.interruptedSamples)*1000/VoiceCodec.sampleRate)) output_max_gap_ms=\(Int(Double(metrics.longestInterruption)*1000/VoiceCodec.sampleRate)) repair_submitted=\(value.repair?.sent ?? 0) repair_unsent=\(value.repair?.rejected ?? 0)")
+        log?("Voice stopped reason=\(reason) clean=\(clean) appended=\(metrics.appended) rendered=\(metrics.rendered) separator=\(metrics.separatorSamples) discarded=\(metrics.dropped) clock_gap_ms=\(Int(value.maxClockGap*1000)) output_gaps=\(metrics.interruptions) output_gap_ms=\(Int(Double(metrics.interruptedSamples)*1000/VoiceCodec.sampleRate)) output_max_gap_ms=\(Int(Double(metrics.longestInterruption)*1000/VoiceCodec.sampleRate)) repair_submitted=\(value.repair?.sent ?? 0) repair_unsent=\(value.repair?.rejected ?? 0)")
         onFinished?(VoiceSessionResult(identity:value.identity,reason:reason,clean:clean,
-            accepted:value.accepted,missing:value.missing,output:metrics))
+            accepted:value.priorAccepted+value.accepted,missing:value.missing,output:metrics))
     }
 
     deinit {

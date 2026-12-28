@@ -230,7 +230,7 @@ fixture=r'''
 typedef int esp_err_t;
 typedef int wifi_ps_type_t;
 enum { ESP_OK=0,WIFI_PS_NONE=1,WIFI_PS_MAX_MODEM=2,WIFI_PS_MIN_MODEM=3 };
-static bool ble_owner,standby,wifi_online,wifi_started,ap_started,ble_active,ble_quiet,capture_requested;
+static bool ble_owner,standby,wifi_online,wifi_started,ap_started,ble_active,ble_quiet,capture_requested,ota_transfer;
 static bool coex_on,coex_fail,stale_ps;
 static atomic_bool radio_streaming,voice_streaming;
 static uint64_t wifi_seen,retry_power_at,standby_wifi_seen,now;

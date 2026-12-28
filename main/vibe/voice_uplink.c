@@ -33,6 +33,9 @@ unsigned vibe_voice_begin(uint64_t session,uint32_t owner,vibe_voice_mode_t mode
     unsigned capacity=tx.slots?(feedback?storage_capacity:(storage_capacity<V_VOICE_TX_SLOTS?storage_capacity:V_VOICE_TX_SLOTS)):0;
     if (capacity) {
         vibe_voice_tx_begin(&tx,tx.slots,capacity,session,owner);
+        const vibe_ble_radio_probe_t baseline=vibe_ble_radio_probe();
+        tx.hci_sent=baseline.packets;
+        tx.hci_processed=baseline.processed;
         tx.feedback=feedback;tx.retention_ms=feedback?capacity*100:V_VOICE_RETAIN_MS;
         totals.feedback_id=totals.confirmed=totals.retired=0;
         totals.history=capacity;totals.retention=tx.retention_ms;
@@ -158,9 +161,15 @@ void vibe_voice_uplink_service(bool may_transmit,uint8_t body[VIBE_VOICE_BODY]) 
         xSemaphoreTake(mutex,portMAX_DELAY);
         vibe_voice_mode_t mode=wire_mode;
         xSemaphoreGive(mutex);
-        if (!(ports.links(owner,mode)&(1u<<leg))) continue;
+        unsigned links=ports.links(owner,mode);
+        if (!(links&(1u<<leg))) continue;
         xSemaphoreTake(mutex,portMAX_DELAY);
         unsigned expired=tx.expired;
+        if (leg==1 && tx.feedback) {
+            const vibe_ble_radio_probe_t probe=vibe_ble_radio_probe();
+            vibe_voice_tx_observe_ble(&tx,probe.packets,probe.processed,vibe_now());
+            if (!(links&V_VOICE_WIFI)) tx.pressure_until=0;
+        }
         /* Capture can advance during another carrier's stack call. Sample
          * under the ring lock so fresh sibling copies cannot appear future-dated. */
         bool ready=wire_mode==mode && (!require_ready || tx.ready) &&

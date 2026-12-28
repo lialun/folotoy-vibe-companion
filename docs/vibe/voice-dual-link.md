@@ -8,6 +8,24 @@ orders and decodes the first useful copy into BlackHole. Redundancy does not
 combine bandwidth or guarantee recovery when both paths fail. ESP32-C3 shares
 its radio between Wi-Fi and BLE.
 
+## Closely spaced presses and controller pressure
+
+On a normal V2 release, a consecutive request from the same owner and shortcut
+can arrive while the previous output is draining. The Mac keeps the AudioQueue
+and the held shortcut, feeds earlier tails in order, and admits the new stream
+without a second startup wait. It can retain up to eight unfinished tails. A
+short silence at a press boundary restores only the missing part of the existing
+600 ms reserve. Count these samples separately from microphone data. Old Enter
+intents do not carry over. Sleep, a change of owner or shortcut, or cancellation
+still shuts down the shared output.
+
+With receiver feedback enabled, four outstanding controller packets or a failed
+BLE submission trigger a 240 ms pressure window. A new BLE copy of a frame
+successfully submitted to Wi-Fi can wait up to 240 ms from capture for a receipt.
+Only the receiver can confirm receipt. Unconfirmed frames remain eligible, and
+BLE-only, failed Wi-Fi, repairs and in-progress fragments keep their existing
+schedules. This does not disable Bluetooth or change the connection watchdog.
+
 ## Responsibilities and ownership
 
 | Module | Responsibility | Execution owner |

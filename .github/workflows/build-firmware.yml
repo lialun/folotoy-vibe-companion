@@ -20,11 +20,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Validate release tag
         if: github.ref_type == 'tag'
-        run: python3 tools/release_version.py "$GITHUB_REF_NAME"
+        run: |
+          version="$(python3 tools/release_version.py "$GITHUB_REF_NAME")"
+          test "$version" = "$(cat version.txt)"
       - name: Validate repository, workflows and host logic
         run: ./tools/validate.sh --static
 
   build:
+    environment: ${{ github.ref_type == 'tag' && 'firmware-signing' || 'firmware-development' }}
     runs-on: ubuntu-latest
     outputs:
       artifact_name: ${{ steps.artifact_name.outputs.name }}
@@ -40,6 +43,19 @@ jobs:
             ccache-${{ github.ref_type }}-${{ github.ref_name }}-
             ccache-
 
+      - name: Prepare tag-only OTA signing key
+        if: github.ref_type == 'tag'
+        env:
+          SIGNER: ${{ secrets.VIBE_OTA_RSA_PEM_BASE64 }}
+        run: |
+          set -eu
+          test -n "$SIGNER"
+          umask 077
+          printf '%s' "$SIGNER" | base64 --decode > "$RUNNER_TEMP/vibe-ota.pem"
+          fingerprint="$(openssl pkey -in "$RUNNER_TEMP/vibe-ota.pem" -pubout -outform DER | sha256sum | cut -d' ' -f1)"
+          test "$fingerprint" = "42a1e40cec5eaac771f909974d90c245863e703910cd22b7cbb875e5b043ccae"
+          echo "OTA_ARGS=-v $RUNNER_TEMP/vibe-ota.pem:/run/vibe-ota.pem:ro -e VIBE_OTA_SIGNING_KEY=/run/vibe-ota.pem" >> "$GITHUB_ENV"
+
       - name: Build firmware (ESP-IDF 5.5.3 / esp32c3)
         uses: espressif/esp-idf-ci-action@9d38657f3d789ca759b2b37aaf5ceffbc42c4f0d # v1
         with:
@@ -48,7 +64,12 @@ jobs:
           extra_docker_args: >-
             -e CCACHE_DIR=/app/${{ github.repository }}/.ccache
             -e IDF_CCACHE_ENABLE=1
+            ${{ env.OTA_ARGS }}
           command: ./tools/validate.sh --firmware
+
+      - name: Remove temporary signer
+        if: always() && github.ref_type == 'tag'
+        run: rm -f "$RUNNER_TEMP/vibe-ota.pem"
 
       - name: Set artifact name
         id: artifact_name
@@ -57,7 +78,7 @@ jobs:
       - name: Stage firmware and redistribution notices
         run: |
           mkdir -p "$RUNNER_TEMP/vibe-firmware"
-          cp build/FoloToy-AI-Passport-full.bin "$RUNNER_TEMP/vibe-firmware/"
+          cp build/FoloToy-AI-Passport-full.bin build/Vibe-USB-migration.zip "$RUNNER_TEMP/vibe-firmware/"
           python3 tools/package_notices.py "$RUNNER_TEMP/vibe-firmware/THIRD_PARTY_NOTICES.txt"
 
       - name: Upload firmware artifact
@@ -76,6 +97,7 @@ jobs:
       - name: Build universal Mac app and test native protocol
         env:
           VIBE_REQUIRE_RELEASE_SIGNING: ${{ github.ref_type == 'tag' && '1' || '0' }}
+          VIBE_SPARKLE_ED25519: ${{ github.ref_type == 'tag' && secrets.VIBE_SPARKLE_ED25519 || '' }}
           VIBE_RELEASE_CERT_SHA1: ${{ github.ref_type == 'tag' && vars.VIBE_RELEASE_CERT_SHA1 || '' }}
           VIBE_RELEASE_P12_BASE64: ${{ github.ref_type == 'tag' && secrets.VIBE_RELEASE_P12_BASE64 || '' }}
           VIBE_RELEASE_P12_PASSWORD: ${{ github.ref_type == 'tag' && secrets.VIBE_RELEASE_P12_PASSWORD || '' }}
@@ -92,6 +114,7 @@ jobs:
             build/macos/VibeCompanion-*-macOS.dmg
             build/macos/VibeCompanion-*-macOS.zip
             build/macos/SHA256SUMS.txt
+            build/macos/appcast.xml
           if-no-files-found: error
 
   release:
@@ -127,9 +150,11 @@ jobs:
           body_path: release/RELEASE_NOTES.md
           files: |
             release/FoloToy-AI-Passport-full.bin
+            release/Vibe-USB-migration.zip
             release/VibeCompanion-*-macOS.dmg
             release/VibeCompanion-*-macOS.zip
             release/SHA256SUMS.txt
+            release/appcast.xml
             release/THIRD_PARTY_NOTICES.txt
             release/INSTALL.txt
             release/INSTALL.zh_CN.txt

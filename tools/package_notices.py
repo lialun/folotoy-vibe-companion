@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTICES = (
+    ("Sparkle 2.11.1 and bundled dependencies", "assets/licenses/sparkle-2.11.1.txt"),
     ("Project and community firmware references (MIT)", "LICENSE"),
     ("Source Han Sans SC bitmap fonts (OFL)", "assets/fonts/vibe-font-license.txt"),
     ("Lucide weather icons 0.468.0", "assets/icons/weather/LICENSE.txt"),

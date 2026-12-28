@@ -10,6 +10,7 @@
  * A finished worker has released all request/JSON resources and only parks;
  * another task deletes it, synchronously reclaiming its 8 KiB stack. */
 static TaskHandle_t weather_worker;
+bool vibe_weather_active_locked(void) { return weather_worker!=NULL; }
 static bool weather_finished,weather_paused;
 static uint64_t next_check;
 static const char *TAG="vibe_weather";

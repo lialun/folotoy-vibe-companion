@@ -8,6 +8,8 @@ Turn a FoloToy AI Passport into a wireless dictation button for your Mac. Hold t
 
 ![A Codex completion alert from Studio Mac on the AI Passport beside a laptop](assets/brand/v110-real/desk.png)
 
+**Updating an existing device to 1.1.3**　Install the [Mac update](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.3) first. If your Vibe device offers System update, check under Device settings and confirm to install. For older Vibe versions without this menu, use the [one-time USB migration](docs/vibe/release.md) to avoid overwriting settings and pairings.
+
 ## First-time setup
 
 Supports macOS 13 or later on Apple Silicon and Intel Macs.

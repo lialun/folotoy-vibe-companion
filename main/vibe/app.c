@@ -7,6 +7,7 @@
 #include "power.h"
 #include "peer.h"
 #include "clock_sync.h"
+#include "update_worker.h"
 #include "ble.h"
 #include "driver/usb_serial_jtag.h"
 #include "bsp_button.h"
@@ -237,6 +238,17 @@ static void receive_json(vibe_msg_t *message) {
         /* Do not expose configuration to unauthenticated LAN traffic. */
     } else if (!strncmp(t->valuestring,"computers.",10)) {
         computers_command(o,t->valuestring,id);
+    } else if (!strcmp(t->valuestring,"firmware.result")) {
+        unsigned nonce=0,size=0;
+        char version[V_UPDATE_VERSION]={0},sha[65]={0};
+        if (cJSON_GetObjectItemCaseSensitive(o,"nonce") && integer(o,"nonce",&nonce,0,UINT32_MAX)) {
+            bool ok=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"ok")) &&
+                text(o,"version",version,sizeof(version)) && text(o,"sha256",sha,sizeof(sha)) &&
+                integer(o,"size",&size,1,0x800000);
+            vibe_update_receive(nonce,ok?version:NULL,sha,size);
+            cJSON *r=cJSON_CreateObject();
+            cJSON_AddStringToObject(r,"event","firmware.reply");cJSON_AddStringToObject(r,"id",id);send_object(r);
+        }
     } else if (!strcmp(t->valuestring,"pc.unpair")) {
         const cJSON *client=cJSON_GetObjectItemCaseSensitive(o,"client");
         bool saved=cJSON_IsString(client) && vibe_connect_identity(client->valuestring) && forget_computer(client->valuestring);prefs_reply(id,saved?NULL:"设备保存失败，请重试");
@@ -354,6 +366,10 @@ static void key_callback(bsp_btn_t key,bsp_btn_ev_t event,void *user) {
     }
 }
 static void execute(unsigned actions) {
+    if (actions&(V_INSTALL_UPDATE|V_CHECK_UPDATE)) {
+        vibe_update_action(actions);
+        vibe_network_wake();
+    }
     vibe_radio_catalog_sync();
     if ((actions&V_RADIO_CHANGED) && !v_model.radio_active) vibe_radio_remember();
     if (actions & (V_START_AUDIO|V_STOP_AUDIO|V_ALARM|V_RADIO_CHANGED|V_RADIO_STATION|V_AGENT_ALERT)) {
@@ -427,6 +443,7 @@ static void report_memory(void) {
     }
 }
 void app_main(void) {
+    vibe_update_boot();
     ESP_ERROR_CHECK_WITHOUT_ABORT(heap_caps_register_failed_alloc_callback(record_alloc_failure));
     v_mutex=xSemaphoreCreateMutex(); v_queue=xQueueCreate(12,sizeof(vibe_msg_t));
     if (!v_mutex || !v_queue) { ESP_LOGE(TAG,"No controller memory"); return; }
@@ -443,7 +460,8 @@ void app_main(void) {
     if (bsp_battery_init()==ESP_OK) v_status.battery=bsp_battery_soc();
     ESP_ERROR_CHECK(vibe_audio_init());
     ESP_ERROR_CHECK(vibe_network_init());
-    ESP_LOGI(TAG,"BLE: %s",esp_err_to_name(vibe_ble_init()));
+    esp_err_t ble_start=vibe_ble_init();
+    ESP_LOGI(TAG,"BLE: %s",esp_err_to_name(ble_start));
     ESP_ERROR_CHECK(vibe_media_init());
     vibe_ui_init();
     if (esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_GPIO)
@@ -534,13 +552,15 @@ void app_main(void) {
         if (connection_prompt) { v_model.screen_on=true;v_model.last_activity_ms=now; }
         if (have && msg.type==V_MSG_KEY && msg.key>=0 && msg.key<3) {
             const int k=msg.key;
-            /* Dismiss first, then deliver this exact gesture to the application.
-             * Never consume a press or synthesize a second click/release. */
-            if (msg.event==BSP_BTN_PRESS && key_screen_visible) vibe_agent_dismiss(&v_status.agent_alert);
+            /* Never let a popup dismissal count as installation consent. */
+            bool dismissed=msg.event==BSP_BTN_PRESS && key_screen_visible &&
+                vibe_agent_dismiss(&v_status.agent_alert);
             const vibe_page_t before_page=v_model.page;
             const vibe_timer_t before_timer=v_model.timer;
             unsigned a=0;
-            if (msg.event==BSP_BTN_PRESS) {
+            if (update_busy(v_status.update.phase) || (dismissed && v_model.page==V_UPDATE)) {
+                held[k]=false;
+            } else if (msg.event==BSP_BTN_PRESS) {
                 if (!key_screen_visible) v_model.screen_on=false;
                 held[k]=true;long_press[k]=false;a=vibe_model_key(&v_model,k,V_PRESS,now);
             }
@@ -559,7 +579,7 @@ void app_main(void) {
                 before_page,v_model.page,before_timer,v_model.timer,
                 (unsigned long long)vibe_model_remaining(&v_model,now));
         }
-        if (vibe_agent_tick(&v_status.agent_alert,now,v_model.recording || vibe_network_voice_active() || v_model.page==V_PROVISION || connection_prompt || v_status.switching))
+        if (vibe_agent_tick(&v_status.agent_alert,now,v_model.recording || vibe_network_voice_active() || v_model.page==V_PROVISION || update_busy(v_status.update.phase) || connection_prompt || v_status.switching))
             execute(V_AGENT_ALERT);
         vibe_quota_expire(&v_quotas,now);
         unsigned info_pages=(v_prefs.weather_enabled && v_status.forecast.valid?4:0)+vibe_quota_pages(&v_quotas,now);
@@ -567,14 +587,22 @@ void app_main(void) {
         v_model.info_blocked=connection_prompt || v_status.switching;
         v_model.alert_visible=v_status.agent_alert.visible;
         execute(vibe_model_tick(&v_model,now));
+        vibe_update_tick(now);
+        if (update_busy(v_status.update.phase)) {
+            v_model.screen_on=true;v_model.last_activity_ms=now;
+        }
+        if (v_status.update.phase==UPDATE_CONFIRM &&
+            (v_model.page!=V_UPDATE || !v_model.screen_on || connection_prompt || v_status.agent_alert.visible || !v_status.wifi))
+            v_status.update.phase=UPDATE_AVAILABLE;
+        bool update_page=v_model.page==V_UPDATE;
         int bl=v_model.screen_on ? v_model.brightness : 0;
         xSemaphoreGive(v_mutex);
         /* Restore interactive radio timing in parallel with LCD and codec
          * startup, before the first audio packet or the next heartbeat. */
         if (bl && !screen_awake) vibe_network_wake();
-        // Refresh for the first visible frame after standby, then once a minute
-        // while visible. No fuel-gauge reads or extra timer while blanked.
-        if (bl && (!screen_awake || now-battery_at>=60000)) {
+        // Keep the installation threshold visible and current on the update page.
+        // Other pages retain the minute cadence and no reads while blanked.
+        if (bl && (!screen_awake || now-battery_at>=(update_page?2000:60000))) {
             int soc=bsp_battery_soc();
             xSemaphoreTake(v_mutex,portMAX_DELAY); v_status.battery=soc; xSemaphoreGive(v_mutex); battery_at=now;
         }
@@ -604,6 +632,7 @@ void app_main(void) {
         if ((bl || screen_awake) && ((have && msg.type==V_MSG_KEY) || now-painted>=200)) {
             vibe_ui_refresh();painted=now;
         }
+        vibe_update_health(ble_start==ESP_OK, vibe_ui_rendered());
         if (now>=profile_at) {
             xSemaphoreTake(v_mutex,portMAX_DELAY);bool realtime=v_model.recording || v_status.audio_busy;xSemaphoreGive(v_mutex);
             if (!realtime && usb_serial_jtag_is_connected()) report_memory();

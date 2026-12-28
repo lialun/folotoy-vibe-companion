@@ -20,6 +20,13 @@ enum VoicePolicy {
     static let audioTimeout:TimeInterval=4.5
     static let recordingLimit:TimeInterval=181
     static let tailTimeout:TimeInterval=2
+    static let maxTails=8
+    // Preserve the break between presses in the same playout clock. Fill
+    // only the missing portion of the existing startup reserve.
+    static func boundarySamples(queued:Int,inFlight:Int)->Int {
+        let target=min(pcmCapacity,Int(prefill*VoiceCodec.sampleRate))
+        return max(0,target-queued-inFlight)
+    }
     static let tickMilliseconds=20
     static let commandLifetime:TimeInterval=1
     static let commandReorderWindow:TimeInterval=1

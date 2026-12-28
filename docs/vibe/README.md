@@ -10,6 +10,24 @@ See [Device connections](connections.md) for LAN/BLE pairing and switching compu
 
 See [Agent quotas](quotas.md) for automatic quota cards and [Custom Agents](agents-custom.md) for local notification and quota callbacks.
 
+## Mac app updates
+
+Install an updater-enabled release once in Applications. Click the version in the sidebar or use **Check for Client Updates** in the menu bar. The Mac checks the latest stable GitHub Release shortly after launch and every 12 hours. Auto mode tries GitHub first, then GH-Proxy on network failure. Choose GitHub only to avoid the third-party proxy. You can disable automatic installation or checking independently.
+
+After verification the app waits for an idle Mac and for voice input, pairing, device changes and radio playback to finish. Save pending edits first. Restart briefly disconnects the device. Existing settings, Bluetooth pairings and the paused connection choice stay on this Mac. macOS controls permissions and may ask again. Firmware updates remain separate and require confirmation on the device.
+
+## System update
+
+Use an OTA-capable Vibe device and Mac companion. Legacy devices require a one-time [segmented USB migration](release.md). Avoid writing a full image over a configured device.
+
+The Mac checks FoloToy community play 2174 on authenticated connection and every 12 hours while connected. The check reads metadata and a 256-byte version header. Results travel over the existing Bluetooth or LAN link. When an update is available, the status bar shows a download icon and a New badge appears beside Device settings in More functions. System update sits directly below Screen theme.
+
+Hold Settings and choose Device settings, then System update. The device asks the Mac for a fresh check. Press Up to check again or the middle button to return. Press Settings to select installation and again to confirm. Exit radio and pause focus first. Installation needs device Wi-Fi and more than 50% battery. Checks keep Bluetooth active. After confirmation, Bluetooth temporarily disconnects while the device downloads from the official CDN. Keep power on.
+
+Only after confirmation does the device temporarily disable Wi-Fi power saving and pause Bluetooth. The first read timeout gives the current connection another chance. After a disconnect, the device requests the remaining bytes from the last complete 1 KiB boundary. The response must match the expected position and file size. Each attempt has a five-minute download budget, up to ten reconnects overall and up to three consecutive reconnects without progress. A reboot starts a fresh download. Failure details and progress remain visible when the Mac reconnects. Press Up to recheck, or select retry with Settings and confirm again.
+
+Failed downloads or verification leave the current version active. A failed first-boot self-test rolls back to the prior bootable version. Routine OTA writes leave settings, Wi-Fi credentials and pairing data in NVS intact.
+
 ## First setup
 
 ### Install firmware

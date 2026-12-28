@@ -536,6 +536,38 @@ int main(int argc,char **argv) {
     }
 
     fputs("creating UI\n",stderr); vibe_ui_init(); fputs("capturing UI\n",stderr); capture(argv[1],"home");
+    status.update=(vibe_update_view_t){.current="1.2.0",.latest="1.2.1",.phase=UPDATE_AVAILABLE};
+    status.battery=100;
+    capture(argv[1],"update-badge");
+    model.page=V_FUNCTIONS;
+    for (int light=0;light<2;light++) {
+        status.appearance.mode=light?V_THEME_LIGHT:V_THEME_DARK;
+        model.selected=0;
+        status.update.latest[0]=0;
+        capture(argv[1],light?"more-current-light":"more-current-dark");
+        assert(!visible_text(lv_screen_active(),"新版"));
+        strcpy(status.update.latest,"1.2.1");
+        capture(argv[1],light?"more-update-light":"more-update-dark");
+        assert(visible_text(lv_screen_active(),"新版"));
+        model.selected=1;
+        capture(argv[1],light?"more-radio-light":"more-radio-dark");
+        assert(visible_text(lv_screen_active(),"新版"));
+    }
+    status.appearance.mode=V_THEME_DARK;
+    model.page=V_SETTINGS_PAGE;model.selected=V_SETTING_UPDATE;capture(argv[1],"update-settings");
+    assert(visible_text(lv_screen_active(),"屏幕主题") && visible_text(lv_screen_active(),"系统更新"));
+    model.page=V_UPDATE;capture(argv[1],"update-offer");
+    status.battery=50;capture(argv[1],"update-low");
+    status.battery=72;status.update.phase=UPDATE_CONFIRM;capture(argv[1],"update-confirm");
+    status.update.phase=UPDATE_INSTALLING;status.update.percent=64;capture(argv[1],"update-progress");
+    status.update.retries=2;capture(argv[1],"update-retry");
+    status.update.phase=UPDATE_FAILED;
+    for (int e=UPDATE_NOT_READY;e<=UPDATE_BATTERY;e++) {
+        char name[48];snprintf(name,sizeof(name),"update-error-%d",e);
+        status.update.error=(vibe_update_error_t)e;
+        capture(argv[1],name);
+    }
+    status.update=(vibe_update_view_t){0};model.page=V_HOME;model.selected=0;
     const int battery_values[]={0,9,10,72,99,100,-1};
     for (unsigned theme=0;theme<2;theme++) {
         model.weather_page=4;

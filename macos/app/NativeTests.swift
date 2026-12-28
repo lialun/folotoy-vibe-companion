@@ -12,6 +12,8 @@ enum NativeTests {
         PowerHistoryTests.run(check)
         Engine.testPowerSampling(check)
         Engine.testQuotaDispatch(check)
+        Engine.testFirmwareDispatch(check)
+        Engine.testDesktopRestart(check)
         ConnectionTests.run(check)
         ComputerSwitchTests.run(check)
         ShortcutSleepTests.run(check)

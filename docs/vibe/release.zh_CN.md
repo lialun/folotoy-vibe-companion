@@ -6,14 +6,31 @@
 免费签名不会获得 Apple 公证，首次打开时可能需要单独确认，详见[安装说明](install.zh_CN.md)。
 正式发布状态以每个版本的验收记录为准。
 
+## 桌面端更新签名
+
+构建脚本按 SHA-256 固定 Sparkle 2.11.1，首次构建可能需要联网。单独构建 Agent 命令行辅助程序，让它可以脱离应用包运行。每次发布要提升版本，每段范围 0 到 999。内部构建号为主版本 × 1,000,000 + 次版本 × 1,000 + 补丁版本。
+
+沿用现有应用签名身份。在限制发布标签的 `macos-signing` 环境额外配置 `VIBE_SPARKLE_ED25519`，值为 32 字节 Sparkle 签名种子的 Base64。密钥在仓库外单独备份，对应公钥必须匹配 `macos/app/Info.plist` 的 `SUPublicEDKey`。丢失时需人工迁移。切勿用正式密钥签署测试应用。此密钥与固件密钥相互独立。
+
+标签发布和仅桌面端发布都应开启正式签名，配置两种桌面端签名材料后执行 `bash macos/build.sh`。每次最新正式 Release 都要上传**保持原样**的 `appcast.xml` 和对应版本 ZIP、DMG、校验和。清单内嵌版本说明并指向具体标签。客户端通过 `releases/latest/download/appcast.xml` 校验签名清单，解压前验证 ZIP 签名。新版缺少清单将导致自动检查失败。未配置更新密钥的开发构建不会生成清单。
+
+用隔离的两版应用检查清单和 ZIP 分别切换线路、篡改拒绝、原位升级。更新后核实设置、辅助功能、设备重连、语音和独立 Agent 辅助程序。现有固件没有安装完成通知，桌面端收到已认证设备的手动固件检查请求后，保守推迟重启七分钟，覆盖常规下载和首次启动时间。
+
 ## 本地固件
 
 安装并激活 ESP-IDF **5.5.3**，目标 ESP32-C3，工具链不要加入提交。
 运行 `./tools/validate.sh`，包含官方与本应用的主机测试、独立目录构建、合并镜像校验和配套调试归档。
-交付文件是 `build/FoloToy-AI-Passport-full.bin`，从 `0x0` 刷入。
-使用 `tools/archive_firmware.py verify` 校验 `build/firmware/<sha256>/` 中的归档。
-保持 8 MB factory 分区布局，合并刷写可能重置 NVS；如需保留设置，先阅读
-[固件布局](../development/engineering/firmware-layout.zh_CN.md)再选择兼容的分段升级。
+**首次从单 factory 版 Vibe 迁移**。使用同一次构建的 `build/Vibe-USB-migration.zip`，只适用于原 NVS 位于 `0x9000`、大小 `0x6000` 的 Vibe 布局。解压并校验 `SHA256SUMS.txt`。在获得本次烧录许可后，使用 ESP-IDF 5.5.3 环境，在解压目录执行以下命令，把 PORT 换成已确认的设备端口。
+
+```sh
+python -m esptool --chip esp32c3 --port PORT write_flash @flash_args
+```
+
+分段包写引导程序、分区表、应用和空的 OTA 选择数据，跳过 NVS 与 PHY。不要擦除全片。首次 USB 迁移没有可回退的旧槽。完整镜像从 0x0 写入可能重置设置和配对，仅用于新设备或明确需要全量重刷时。用 `tools/archive_firmware.py verify` 校验对应的 `build/firmware/<sha256>/` 归档。
+
+**发布密钥**。门禁默认生成并复用被 Git 忽略的 `.work/ota-dev.pem`，仅供开发测试。正式构建需把 `VIBE_OTA_SIGNING_KEY` 设为仓库外受保护的 RSA-3072 私钥绝对路径。使用 ESP-IDF 的 `espsecure.py generate_signing_key --version 2` 一次性创建并安全备份。GitHub 发布标签使用受保护的 `firmware-signing` 环境中的 `VIBE_OTA_RSA_PEM_BASE64`，值为该 PEM 的 Base64。首个正式迁移包和以后 OTA 包必须使用同一签名密钥。设备不会接受其他密钥的 OTA，换密钥需重新分段迁移。未启用硬件安全启动，不烧写 eFuse。
+
+**社区更新**。递增 `version.txt` 的三段数字版本，每段 0 到 999。验证后按授权将 `build/FoloToy-AI-Passport-full.bin` 上传到玩法 2174，核对审核上线后的 SHA-256、大小与应用头版本。仅发布 Mac 或 GitHub Release 不会触发设备升级。发布前用两版同签名固件验证保留设置、蓝牙重连、下载中断、错误签名拒绝、首次启动失败回滚和双向换槽。
 
 ## 本地 Mac App
 
@@ -26,7 +43,7 @@ bash macos/build.sh
 
 脚本构建 `arm64` 和 `x86_64`，合并成通用应用，签名，运行原生协议测试，
 再在 `build/macos/` 生成 DMG 和 ZIP。仅开发自用时可以设置 `VIBE_ARCHS=arm64`。
-App 直接使用 Apple 系统框架，最终用户无需安装 Python、Homebrew 或 JavaScript 运行环境。
+App 包含 Sparkle，最终用户无需安装 Python、Homebrew 或 JavaScript 运行环境。
 语音输入另需安装 BlackHole 2ch 和微信输入法等兼容输入法；只用 Agent 提醒无需安装这些组件，
 也无需快捷键控制权限。组件安装和辅助功能／局域网权限不能由 App 静默授予。
 
@@ -79,9 +96,9 @@ Release 的独立安装说明附件包含完整连接指南，离开源码目录
 `tools/package_release.py` 生成双语安装附件、合并的[发布说明](release-notes.zh_CN.md)，
 以及所有上传文件的校验值。
 
-附件包含合并固件、通用 DMG、通用 ZIP、`INSTALL.txt`、`INSTALL.zh_CN.txt`、
+附件包含合并固件、USB 迁移 ZIP、通用 DMG、通用 ZIP、`appcast.xml`、`INSTALL.txt`、`INSTALL.zh_CN.txt`、
 `THIRD_PARTY_NOTICES.txt` 和 `SHA256SUMS.txt`。
-本地生成相同发布目录时，将固件、DMG、ZIP 和许可声明复制到一个空目录，
+本地生成相同发布目录时，将固件、迁移 ZIP、DMG、ZIP、`appcast.xml` 和许可声明复制到一个空目录，
 执行 `python3 tools/package_release.py <目录>`。
 
 正式发布前：完成设备验收，在干净的 Apple Silicon 和 Intel Mac 上测试，
@@ -98,7 +115,7 @@ Release 的独立安装说明附件包含完整连接指南，离开源码目录
 
 没有设备运行时代码变化时，可以仅发布桌面端 GitHub Release，并醒目标明兼容的既有固件版本。不附加重新构建的固件，也不更新社区固件页面。更新产品版本、双语更新日志和发布说明，为该正式版本构建并验证通用桌面包。
 
-上面的标签工作流总会同时发布固件；通过手动 GitHub Release 创建标签也可能触发它。仅桌面端发布时，将审查后的源码提交推送到 `main`，使用 `gh workflow disable build-firmware.yml` 临时禁用组合流程，再用 `gh release create <version-tag> --target <full-commit-sha> --notes-file <notes-file>` 附加已验证的桌面资源。确认公开附件后，用 `gh workflow enable build-firmware.yml` 恢复流程；发布失败时也必须恢复。组合流程启用时不要推送发布标签。附加 DMG、ZIP、许可、独立安装说明及可移植 SHA-256 校验和，记录实际验证限制，并确认公开附件不含固件。
+上面的标签工作流总会同时发布固件；通过手动 GitHub Release 创建标签也可能触发它。仅桌面端发布时，将审查后的源码提交推送到 `main`，使用 `gh workflow disable build-firmware.yml` 临时禁用组合流程，再用 `gh release create <version-tag> --target <full-commit-sha> --notes-file <notes-file>` 附加已验证的桌面资源。确认公开附件后，用 `gh workflow enable build-firmware.yml` 恢复流程；发布失败时也必须恢复。组合流程启用时不要推送发布标签。附加 DMG、ZIP、`appcast.xml`、许可、独立安装说明及可移植 SHA-256 校验和，记录实际验证限制，并确认公开附件不含固件。
 
 ## 本地发布审阅
 

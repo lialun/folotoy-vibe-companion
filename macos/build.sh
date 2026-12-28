@@ -3,7 +3,12 @@ set -euo pipefail
 # Keep signing material out of compiler, test and packaging subprocesses.
 sign_archive="${VIBE_RELEASE_P12_BASE64:-}"
 sign_password="${VIBE_RELEASE_P12_PASSWORD:-}"
-unset VIBE_RELEASE_P12_BASE64 VIBE_RELEASE_P12_PASSWORD
+update_seed="${VIBE_SPARKLE_ED25519:-}"
+unset VIBE_RELEASE_P12_BASE64 VIBE_RELEASE_P12_PASSWORD VIBE_SPARKLE_ED25519
+if [[ "${VIBE_REQUIRE_RELEASE_SIGNING:-0}" == 1 && -z "$update_seed" ]]; then
+    echo "Missing VIBE_SPARKLE_ED25519 for release" >&2
+    exit 1
+fi
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${VIBE_MAC_OUTPUT:-${root}/build/macos}"
 version="${VIBE_VERSION:-$(cat "${root}/version.txt")}"
@@ -15,6 +20,11 @@ if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
 fi
 archs="${VIBE_ARCHS:-arm64 x86_64}"
 mkdir -p "${out}/objects"
+sparkle="$(mktemp -d "${out}/objects/sparkle.XXXXXX")"
+trap 'rm -rf -- "$sparkle"' EXIT
+bash "$root/macos/sparkle.sh" "$sparkle"
+build_number="$(python3 "$root/macos/update-feed.py" "$version")"
+rm -f -- "$out/appcast.xml"
 package_installation() {
     python3 - "${root}/docs/vibe/$1" "$2" <<'PY'
 from pathlib import Path
@@ -33,16 +43,28 @@ package_documentation() {
 }
 app="${out}/Vibe 伴侣.app"
 mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
+mkdir -p "$app/Contents/Frameworks"
+rm -rf -- "$app/Contents/Frameworks/Sparkle.framework"
+ditto "$sparkle/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 binaries=()
+helpers=()
+mkdir -p "$app/Contents/Helpers"
 for arch in ${archs}; do
     binary="${out}/objects/VibeCompanion-${arch}"
     xcrun swiftc -swift-version 5 -whole-module-optimization -O -sdk "${sdk}" -target "${arch}-apple-macos13.0" \
+        -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
         "${root}"/macos/app/*.swift -o "${binary}"
     binaries+=("${binary}")
+    helper="$out/objects/agent-bridge-$arch"
+    xcrun swiftc -swift-version 5 -whole-module-optimization -Osize -D VIBE_AGENT_HELPER \
+        -sdk "$sdk" -target "$arch-apple-macos13.0" "$root"/macos/app/*.swift -o "$helper"
+    helpers+=("$helper")
 done
+xcrun lipo -create "${helpers[@]}" -output "$app/Contents/Helpers/agent-bridge"
 xcrun lipo -create "${binaries[@]}" -output "${app}/Contents/MacOS/VibeCompanion"
 cp "${root}/macos/app/Info.plist" "${app}/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build_number" "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${version}" "${app}/Contents/Info.plist"
 xcrun swift "${root}/macos/render-icon.swift" "${out}/objects"
 iconutil -c icns "${out}/objects/AppIcon.iconset" -o "${app}/Contents/Resources/AppIcon.icns"
@@ -85,8 +107,16 @@ if [[ "${VIBE_NOTARIZE:-0}" == 1 ]]; then
     spctl --assess --type execute --verbose "${app}"
     ditto -c -k --sequesterRsrc --keepParent "${app}" "${out}/VibeCompanion-${version}-macOS.zip"
 fi
+if [[ -n "$update_seed" ]]; then
+    if [[ -z "${VIBE_RELEASE_CERT_SHA1:-}" && -z "${VIBE_SIGN_IDENTITY:-}" ]]; then
+        echo "An update feed requires the release signing identity" >&2
+        exit 1
+    fi
+    VIBE_SPARKLE_ED25519="$update_seed" python3 "$root/macos/update-feed.py" "$version" "$out" "$sparkle"
+fi
+unset update_seed
 staging="$(mktemp -d "${out}/dmg.XXXXXX")"
-trap 'rm -rf -- "${staging}"' EXIT
+trap 'rm -rf -- "$sparkle" "$staging"' EXIT
 ditto "${app}" "${staging}/Vibe 伴侣.app"
 ln -s /Applications "${staging}/Applications"
 package_documentation "${staging}"
@@ -97,6 +127,8 @@ hdiutil create -quiet -volname "Vibe Companion" -srcfolder "${staging}" \
 hdiutil verify "${out}/VibeCompanion-${version}-macOS.dmg"
 (
     cd "${out}"
-    shasum -a 256 "VibeCompanion-${version}-macOS.dmg" "VibeCompanion-${version}-macOS.zip" > SHA256SUMS.txt
+    assets=("VibeCompanion-${version}-macOS.dmg" "VibeCompanion-${version}-macOS.zip")
+    if [[ -f appcast.xml ]]; then assets+=(appcast.xml); fi
+    shasum -a 256 "${assets[@]}" > SHA256SUMS.txt
 )
 echo "Mac app: ${app}"

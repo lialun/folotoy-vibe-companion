@@ -81,6 +81,13 @@ fi
 
 app="${1:-}"
 [[ -d "$app" ]] || fail "Pass an app bundle to sign"
+sign_bundle() {
+    local helper="$app/Contents/Helpers/agent-bridge"
+    if [[ -f "$helper" ]]; then
+        codesign "$@" --identifier io.github.vibecompanion.mac.bridge "$helper"
+    fi
+    codesign "$@" "$app"
+}
 identity="${VIBE_SIGN_IDENTITY:-}"
 fingerprint="${VIBE_RELEASE_CERT_SHA1:-}"
 if [[ "${VIBE_REQUIRE_RELEASE_SIGNING:-0}" == 1 ]]; then
@@ -88,7 +95,7 @@ if [[ "${VIBE_REQUIRE_RELEASE_SIGNING:-0}" == 1 ]]; then
 fi
 if [[ -n "$identity" ]]; then
     [[ -z "$fingerprint" ]] || fail "Ambiguous signing identities"
-    codesign --force --options runtime --timestamp --sign "$identity" "$app"
+    sign_bundle --force --options runtime --timestamp --sign "$identity"
 elif [[ -n "$fingerprint" || -n "${VIBE_RELEASE_P12_BASE64:-}" || -n "${VIBE_RELEASE_P12_PASSWORD:-}" ]]; then
     validate_pin "$fingerprint"
     [[ -n "${VIBE_RELEASE_P12_BASE64:-}" ]] || fail "Missing release archive"
@@ -119,17 +126,17 @@ elif [[ -n "$fingerprint" || -n "${VIBE_RELEASE_P12_BASE64:-}" || -n "${VIBE_REL
     identities="$(security find-identity -p codesigning "$keychain")"
     grep -Fiq "$fingerprint" <<<"$identities" || fail "Pinned identity not found in signing keychain"
     if [[ "$restore_search" == true ]]; then
-        codesign --force --timestamp=none --sign "$fingerprint" "$app"
+        sign_bundle --force --timestamp=none --sign "$fingerprint"
     else
-        codesign --force --keychain "$keychain" --timestamp=none --sign "$fingerprint" "$app"
+        sign_bundle --force --keychain "$keychain" --timestamp=none --sign "$fingerprint"
     fi
 elif [[ -z "${CI:-}" && -f "$pin_file" ]]; then
     fingerprint="$(cat "$pin_file")"
     validate_pin "$fingerprint"
-    codesign --force --keychain "$HOME/Library/Keychains/login.keychain-db" --timestamp=none --sign "$fingerprint" "$app"
+    sign_bundle --force --keychain "$HOME/Library/Keychains/login.keychain-db" --timestamp=none --sign "$fingerprint"
 else
     echo "Warning: ad-hoc signing. Rebuilt apps may require fresh Accessibility permission." >&2
-    codesign --force --sign - "$app"
+    sign_bundle --force --sign -
 fi
 codesign --verify --deep --strict "$app"
 if [[ -n "$fingerprint" ]]; then

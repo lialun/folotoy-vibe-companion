@@ -12,6 +12,7 @@
 #include "wifi_profiles.h"
 #include "wifi_retry.h"
 #include "clock_sync.h"
+#include "update_worker.h"
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
@@ -52,7 +53,7 @@ static int wake_udp=-1;
  * application locks from BLE callbacks. Only idle waits use select. */
 static int idle_fd=-1;
 static atomic_bool idle_waiting;
-static bool standby,wifi_online,capture_requested;
+static bool standby,wifi_online,capture_requested,ota_transfer;
 static uint64_t retry_power_at,standby_wifi_seen;
 static vibe_wifi_power_action_t failed_power;
 static SemaphoreHandle_t wake_mutex;
@@ -332,7 +333,7 @@ static void apply_wifi_power(void) {
     bool long_dual=false;
     uint64_t now=vibe_now();
     vibe_wifi_power_t next=wifi_power;
-    vibe_wifi_power_action_t action=vibe_wifi_power_next(&next,wifi_started,ap_started,voice,radio,
+    vibe_wifi_power_action_t action=vibe_wifi_power_next(&next,wifi_started,ap_started,voice || ota_transfer,radio,
         vibe_wifi_standby(quiet,wifi_online,now,seen));
 #if CONFIG_ESP_COEX_POWER_MANAGEMENT
     bool dual_fresh=vibe_wifi_standby(true,wifi_online,now,seen) &&
@@ -687,7 +688,7 @@ static int format_discovery(char *buffer,size_t capacity,bool authorized,bool au
             s.device,s.paired?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,s.wifi?"true":"false",s.wifi?s.ip:"");
         return n>0 && (size_t)n<capacity?n:0;
     }
-    int n=snprintf(buffer,capacity,"{\"event\":\"device.hello\",\"proto\":2,\"device\":\"%s\",\"paired\":%s,\"authorized\":%s,\"trusted\":%s,\"authChecked\":%s,\"busy\":%s,\"boot\":%lu,\"uptimeMs\":%llu,\"settingsRevision\":%lu,\"clientPort\":true,\"statusBeacon\":true,\"agentNotify\":1,\"agentMulti\":1,\"computers\":1,\"agentQuota\":1,\"idleHeartbeat\":30,\"standby\":%d,\"powerDiagnostics\":1,\"selection\":true,\"connectionApproval\":1,\"computerSwitch\":1,\"owner\":%lu,\"dualLink\":true,\"voiceV2\":1,\"inputCommands\":1,\"radioPCM\":1,\"radioFormats\":2,\"weatherCache\":1,\"wifi\":%s,\"ip\":\"%s\",\"ble\":true}",s.device,s.paired?"true":"false",authorized?"true":"false",trusted?"true":"false",auth_checked?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,(unsigned long long)vibe_now(),(unsigned long)s.revision,authorized && s.standby,(unsigned long)s.owner,s.wifi?"true":"false",s.wifi?s.ip:"");
+    int n=snprintf(buffer,capacity,"{\"event\":\"device.hello\",\"proto\":2,\"device\":\"%s\",\"paired\":%s,\"authorized\":%s,\"trusted\":%s,\"authChecked\":%s,\"busy\":%s,\"boot\":%lu,\"uptimeMs\":%llu,\"settingsRevision\":%lu,\"clientPort\":true,\"statusBeacon\":true,\"agentNotify\":1,\"agentMulti\":1,\"computers\":1,\"agentQuota\":1,\"idleHeartbeat\":30,\"standby\":%d,\"powerDiagnostics\":1,\"selection\":true,\"connectionApproval\":1,\"computerSwitch\":1,\"owner\":%lu,\"dualLink\":true,\"voiceV2\":1,\"inputCommands\":1,\"radioPCM\":1,\"radioFormats\":2,\"weatherCache\":1,\"ota\":1,\"wifi\":%s,\"ip\":\"%s\",\"ble\":true}",s.device,s.paired?"true":"false",authorized?"true":"false",trusted?"true":"false",auth_checked?"true":"false",s.busy?"true":"false",(unsigned long)boot_nonce,(unsigned long long)vibe_now(),(unsigned long)s.revision,authorized && s.standby,(unsigned long)s.owner,s.wifi?"true":"false",s.wifi?s.ip:"");
     return n>0 && (size_t)n<capacity ? n : 0;
 }
 int vibe_discovery_json(char *buffer,size_t capacity,bool authorized,bool auth_checked,bool trusted) {
@@ -790,9 +791,17 @@ static void network_task(void *arg) {
         bool clock_wifi=v_status.wifi,clock_paused=v_model.recording || v_status.provisioning;
         xSemaphoreGive(v_mutex);
         vibe_clock_poll(&clock_sync,now,clock_wifi,clock_paused);
-        vibe_weather_poll(now);
+        bool restore=false;
+        bool updating=!ap_started && !setup_ble_paused &&
+            vibe_update_poll(setup_pause_ble,&restore);
+        if (ota_transfer!=updating) {
+            ota_transfer=updating;
+            apply_wifi_power();
+        }
+        if (restore) { setup_ble_paused=true;setup_restore_ble(vibe_now()); }
+        if (!updating) vibe_weather_poll(now);
         while (xQueueReceive(net_commands,&cmd,0)==pdTRUE) {
-            if (cmd==1) start_ap();
+            if (cmd==1 && !updating) start_ap();
             else if (cmd==2) {
                 if (testing_credentials) { testing_credentials=false;memset(&candidate,0,sizeof(candidate));vibe_wifi_retry_reset(&auto_connection,now); }
                 finish_ap(false);
@@ -881,11 +890,11 @@ static void network_task(void *arg) {
         publish_metadata_if_changed(s);
         struct sockaddr_in from; socklen_t len=sizeof(from);
         vibe_model_t power;vibe_snapshot(&power,NULL,NULL);
-        unsigned wait_ms=s.switching?20:(s.audio_busy && power.radio_active && power.radio_requested)?20:ap_started?100:power.recording?20:power.screen_on?200:
+        unsigned wait_ms=updating?100:s.switching?20:(s.audio_busy && power.radio_active && power.radio_requested)?20:ap_started?100:power.recording?20:power.screen_on?200:
             (testing_credentials || setup_ble_paused)?1000:5000;
         if (retry_saved) wait_ms=vibe_wifi_retry_wait(&auto_connection,vibe_now(),quiet_ble,wait_ms);
         if (quiet_ble) wait_ms=vibe_wifi_idle_wait(wait_ms,vibe_now(),s.seen);
-        standby=!power.screen_on && !power.recording && !s.audio_busy && !s.switching && !ap_started && !testing_credentials;
+        standby=!updating && !power.screen_on && !power.recording && !s.audio_busy && !s.switching && !ap_started && !testing_credentials;
         wifi_online=s.wifi;capture_requested=power.recording;
         apply_wifi_power();
         wait_ms=vibe_wifi_idle_wait(wait_ms,vibe_now(),standby_wifi_seen);

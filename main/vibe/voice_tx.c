@@ -81,6 +81,21 @@ bool vibe_voice_tx_repair(vibe_voice_tx_t *tx, uint64_t session, uint32_t sequen
     return true;
 }
 
+_Static_assert(V_VOICE_RECEIPT_WAIT_MS < V_VOICE_RETAIN_MS, "Allow a second path before expiry");
+
+// Controller counters are a pressure hint, never an acknowledgement. A local
+// submission can only defer a redundant copy, never retire a frame. Rebase
+// each recording and saturate late completion events from older traffic.
+void vibe_voice_tx_observe_ble(vibe_voice_tx_t *tx,unsigned sent,unsigned processed,uint64_t now) {
+    unsigned submitted=sent-tx->hci_sent,done=processed-tx->hci_processed;
+    tx->hci_sent=sent;
+    tx->hci_processed=processed;
+    tx->hci_pending+=submitted;
+    tx->hci_pending=done<tx->hci_pending ? tx->hci_pending-done : 0;
+    if (tx->hci_pending>=V_VOICE_BUSY_PACKETS)
+        tx->pressure_until=now+V_VOICE_RECEIPT_WAIT_MS;
+}
+
 bool vibe_voice_tx_take(vibe_voice_tx_t *tx, unsigned leg, uint64_t now,
                         uint8_t body[VIBE_VOICE_BODY], vibe_voice_tx_ticket_t *ticket) {
     if (leg>1 || tx->cancelled) return false;
@@ -101,6 +116,12 @@ bool vibe_voice_tx_take(vibe_voice_tx_t *tx, unsigned leg, uint64_t now,
         /* Resource pressure belongs to the carrier, not one frame. New frames
          * and NACKs must not bypass a congested carrier's recovery interval. */
         if (now<tx->retry_at[leg]) continue;
+        // Continue any partial BLE packet and service NACKs immediately.
+        // Without an actual successful Wi-Fi send (including BLE-only and
+        // failed Wi-Fi sends), the ordinary BLE schedule is unchanged.
+        if (bit==V_VOICE_BLE && tx->feedback && slot->wifi_submitted &&
+            !(slot->repair&bit) && !(tx->leased&bit) &&
+            now<tx->pressure_until && now-slot->created<V_VOICE_RECEIPT_WAIT_MS) continue;
         unsigned remaining=ttl-(unsigned)(now-slot->created);
         /* Earliest expiry first keeps old repairs from starving behind a
          * continuous stream of fresh capture. Ties preserve sequence order. */
@@ -132,6 +153,7 @@ void vibe_voice_tx_complete(vibe_voice_tx_t *tx, const vibe_voice_tx_ticket_t *t
     if (submission==V_VOICE_SUBMITTED) {
         tx->leased&=~bit;
         tx->failures[ticket->leg]=0;tx->retry_at[ticket->leg]=now;
+        if (bit==V_VOICE_WIFI) slot->wifi_submitted=true;
         ++tx->sent[ticket->leg];
         if (ticket->repair) ++tx->repaired;
         slot->repair&=~bit;
@@ -145,6 +167,7 @@ void vibe_voice_tx_complete(vibe_voice_tx_t *tx, const vibe_voice_tx_ticket_t *t
         slot->pending|=bit;slot->tries[ticket->leg]=0;
         tx->lease[ticket->leg]=slot->sequence;tx->leased|=bit;
     } else {
+        if (bit==V_VOICE_BLE) tx->pressure_until=now+V_VOICE_RECEIPT_WAIT_MS;
         ++tx->failed;
         unsigned delay=V_VOICE_RETRY_MS;
         for (unsigned i=0;i<tx->failures[ticket->leg] && delay<V_VOICE_RETRY_MAX_MS;i++)

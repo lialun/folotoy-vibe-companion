@@ -9,6 +9,12 @@
 
 本文件与 `.github/workflows/build-firmware.yml` 一同维护，工作流行为变化时必须同步更新。
 
+固件发布标签使用受保护的 `firmware-signing` 环境，需配置 `VIBE_OTA_RSA_PEM_BASE64`。构建容器只读挂载临时私钥，结束后清理。开发构建使用测试密钥。旧版 Vibe 保留设置需使用同一签名构建生成的 `Vibe-USB-migration.zip`。见[签名和迁移](../../vibe/release.zh_CN.md)。
+
+标签构建还需在 `macos-signing` 中配置独立的 Ed25519 密钥 `VIBE_SPARKLE_ED25519`。Mac 任务使用内置公钥校验安装包签名，签署 `appcast.xml`，再将清单交给发布任务计算校验和并上传。开发任务不接触更新密钥。
+
+标签版本必须与 `version.txt` 一致。构建容器启动前，发布任务会核对 OTA 签名公钥的 SHA-256 指纹。
+
 ## 触发条件
 
 - **push tag**：推送 `vMAJOR.MINOR.PATCH` 格式标签（如 `v0.8.4`）时触发，所有检查和构建成功后公开包含两端安装包的 Release。

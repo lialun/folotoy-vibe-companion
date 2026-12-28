@@ -16,4 +16,14 @@
 <key>NSBluetoothAlwaysUsageDescription</key><string>通过蓝牙连接 FoloToy，接收语音、发送提醒并管理设备。</string>
 <key>NSLocalNetworkUsageDescription</key><string>通过同一 Wi-Fi 发现 FoloToy，接收设备麦克风的语音并修改设备设置。</string>
 <key>NSHumanReadableCopyright</key><string>MIT · FoloToy and Vibe Companion contributors</string>
+<key>SUPublicEDKey</key><string>GiXdl88cQuAcVRG+wPgGNjzppHUcfw2icv+0/sfQfC8=</string>
+<key>SUFeedURL</key><string>https://github.com/lialun/folotoy-vibe-companion/releases/latest/download/appcast.xml</string>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SURequireSignedFeed</key><true/>
+<key>SURequireFeedBundleIdentifier</key><true/>
+<key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+<key>SUAllowsPackageUpdates</key><false/>
+<key>SUEnableAutomaticChecks</key><false/>
+<key>SUAutomaticallyUpdate</key><false/>
+<key>SUSendProfileInfo</key><false/>
 </dict></plist>

@@ -75,6 +75,20 @@ def parse_partition_table(
     return partitions, found_md5
 
 
+def verify_flash_size(args: str, boot: bytes, app: bytes) -> None:
+    # IDF sets "keep" for signed RSA images so esptool leaves headers intact.
+    fields = shlex.split(args)
+    if fields.count("--flash_size") == 1:
+        values = fields[fields.index("--flash_size")+1:]
+        if values and values[0] == "8MB":
+            return
+        if values and values[0] == "keep" and all(
+            len(image) >= 4 and image[0] == 0xE9 and image[3] >> 4 == 3 for image in (boot,app)
+        ):
+            return
+    raise ValueError("flash_args does not select the required 8 MB flash size")
+
+
 def parse_flash_args(raw: str) -> dict[str, int]:
     """Return image paths and offsets from ESP-IDF's line-oriented flash_args."""
     images: dict[str, int] = {}
@@ -197,8 +211,6 @@ def main() -> int:
 
     try:
         flash_args = flash_args_path.read_text(encoding="utf-8")
-        if "--flash_size 8MB" not in flash_args:
-            raise ValueError("flash_args does not select the required 8 MB flash size")
         image_offsets = parse_flash_args(flash_args)
         missing = [name for name in REQUIRED_IMAGES if name not in image_offsets]
         if missing:
@@ -209,6 +221,8 @@ def main() -> int:
             raise ValueError("merged firmware exceeds 8 MB")
         merged = merged_path.read_bytes()
         image_sizes = verify_flash_images(merged, build_dir, image_offsets)
+        app_offset = image_offsets[REQUIRED_IMAGES[2]]
+        verify_flash_size(flash_args, merged[:4], merged[app_offset:app_offset + 4])
         partitions = verify_firmware_layout(
             merged,
             build_dir,

@@ -69,9 +69,23 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertNotEqual(self.package().returncode, 0)
         self.assertFalse((self.output / "SHA256SUMS.txt").exists())
 
+    def test_signed_feed_checksum(self) -> None:
+        feed = self.output / "appcast.xml"
+        feed.write_bytes(b"fixture")
+        self.assertEqual(self.package().returncode, 0)
+        digest = hashlib.sha256(feed.read_bytes()).hexdigest()
+        self.assertIn(digest + "  appcast.xml", (self.output / "SHA256SUMS.txt").read_text())
+        feed.write_bytes(b"")
+        self.assertNotEqual(self.package().returncode, 0)
+
+    def test_migration_archive_checksum(self) -> None:
+        (self.output / "Vibe-USB-migration.zip").write_bytes(b"fixture")
+        self.assertEqual(self.package().returncode, 0)
+        self.assertIn("  Vibe-USB-migration.zip", (self.output / "SHA256SUMS.txt").read_text())
+
     def test_notices_retain_firmware_and_font_licenses(self) -> None:
         notices = (self.output / "THIRD_PARTY_NOTICES.txt").read_text()
-        for phrase in ("Espressif Modified MIT", "Matthew Conte", "Marco Paland",
+        for phrase in ("Sparkle 2.11.1", "Espressif Modified MIT", "Matthew Conte", "Marco Paland",
                        "Montserrat", "Font Awesome", "Apache License", "cJSON"):
             self.assertIn(phrase, notices)
         self.assertNotIn(str(ROOT), notices)

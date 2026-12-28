@@ -96,6 +96,11 @@ run_static_checks() {
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain/vibe \
         tests/vibe/test_model.c main/vibe/model.c -o "${test_dir}/test_vibe_model"
     "${test_dir}/test_vibe_model"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe \
+        tests/vibe/test_update.c main/vibe/update.c -o "${test_dir}/test_vibe_update"
+    "${test_dir}/test_vibe_update"
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/vibe/test_update_worker.py
+    PYTHONDONTWRITEBYTECODE=1 python3 tests/vibe/test_update_stream.py
 
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe \
         tests/vibe/test_input_gate.c -o "${test_dir}/test_vibe_input_gate"
@@ -250,11 +255,22 @@ run_firmware_checks() (
     validation_build_dir="$(mktemp -d /tmp/ai-passport-firmware.XXXXXX)"
     trap 'case "${validation_build_dir}" in /tmp/ai-passport-firmware.*) rm -rf -- "${validation_build_dir}" ;; esac' EXIT
 
-    SDKCONFIG_DEFAULTS="${repo_root}/sdkconfig.defaults" \
+    local key="${VIBE_OTA_SIGNING_KEY:-$repo_root/.work/ota-dev.pem}"
+    if [[ -z "${VIBE_OTA_SIGNING_KEY:-}" && ! -e "$key" ]]; then
+        mkdir -p "$repo_root/.work"
+        (umask 077; espsecure.py generate_signing_key --version 2 "$key")
+    fi
+    [[ -f "$key" && "$key" = /* ]] || { echo "Expected absolute OTA signing key path" >&2; return 1; }
+    if [[ -z "${VIBE_OTA_SIGNING_KEY:-}" ]]; then
+        echo "Development OTA key only. Do not publish this image."
+    fi
+    printf 'CONFIG_SECURE_BOOT_SIGNING_KEY="%s"\n' "$key" > "$validation_build_dir/signing.defaults"
+    SDKCONFIG_DEFAULTS="${repo_root}/sdkconfig.defaults;${validation_build_dir}/signing.defaults" \
         idf.py -B "${validation_build_dir}" \
         -D "SDKCONFIG=${validation_build_dir}/sdkconfig" build
     idf.py -B "${validation_build_dir}" merge-bin \
         -o "${validation_build_dir}/FoloToy-AI-Passport-full.bin"
+    espsecure.py verify_signature --version 2 --keyfile "$key" "$validation_build_dir/FoloToy-AI-Passport.bin"
     python3 tools/verify_firmware.py "${validation_build_dir}"
     PYTHONDONTWRITEBYTECODE=1 python3 tools/archive_firmware.py create \
         "${validation_build_dir}" --archive-root "${repo_root}/build/firmware"
@@ -262,6 +278,8 @@ run_firmware_checks() (
     install -m 0644 \
         "${validation_build_dir}/FoloToy-AI-Passport-full.bin" \
         "${repo_root}/build/FoloToy-AI-Passport-full.bin"
+    PYTHONDONTWRITEBYTECODE=1 python3 tools/vibe_migration.py "${validation_build_dir}" \
+        "${repo_root}/build/Vibe-USB-migration.zip"
     echo "Firmware build: PASS"
 )
 

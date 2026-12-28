@@ -63,6 +63,13 @@ final class AppModel: ObservableObject {
     var filteredPresets:[RadioStation] { RadioStation.presets.filter { radioQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(radioQuery) } }
     @Published var tab=0
     @Published var loginEnabled=SMAppService.mainApp.status == .enabled
+    var blocksDesktopRestart:Bool {
+        let settingsDirty = confirmedSettings.map { !settings.changes(comparedTo:$0).isEmpty } ?? false
+        return saving || permissionChecking || computersLoading || radioLoading || radioChecking ||
+            radioSearching || searching || settingsDirty || (radioLoaded && radioStations != radioBaseline) ||
+            !customName.isEmpty || !customURL.isEmpty || draggingStation != nil || state.recording ||
+            state.connectionRequestActive || state.waitingForConfirmation || engine.blocksDesktopRestart
+    }
     func requestKeyboardPermission() {
         onPermissionRequested?()
         Shortcut.requestPermission()

@@ -46,3 +46,12 @@ xcrun swiftc -swift-version 5 -Onone \
     "${root}/macos/app/PowerHistoryTests.swift" \
     "${root}/tests/macos/power/main.swift" -o "${output}/power-tests"
 "${output}/power-tests"
+xcrun swiftc -swift-version 5 -Onone -parse-as-library \
+    "${root}/macos/app/AppMetadata.swift" "${root}/macos/app/FirmwareUpdate.swift" \
+    "${root}/tests/macos/firmware/Checks.swift" -o "${output}/firmware-tests"
+"${output}/firmware-tests"
+
+xcrun swiftc -swift-version 5 -Onone \
+    "${root}/macos/app/DesktopUpdatePolicy.swift" \
+    "${root}/tests/macos/desktop/main.swift" -o "${output}/desktop-tests"
+"${output}/desktop-tests"

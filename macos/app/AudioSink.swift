@@ -71,6 +71,14 @@ final class AudioSink:VoicePCMOutput {
         metrics.appended+=pcm.count;metrics.highWater=max(metrics.highWater,samples.count)
         return true
     }
+    func bridgePress() {
+        // Allocate before taking the callback lock. The consumer can only
+        // make more room. Count intentional pauses separately from speech.
+        let state=snapshot()
+        let count=VoicePolicy.boundarySamples(queued:state.queued,inFlight:state.inFlight)
+        guard count>0,append([Int16](repeating:0,count:count)) else {return}
+        lock.lock();metrics.separatorSamples+=count;lock.unlock()
+    }
     func snapshot()->VoiceOutputMetrics {
         lock.lock();defer{lock.unlock()}
         var value=metrics

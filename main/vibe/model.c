@@ -206,6 +206,11 @@ unsigned vibe_model_key(vibe_model_t *m, vibe_key_t key, vibe_event_t event, uin
                 else { exit_timer(m);m->radio_active=true;m->radio_requested=m->radio_count>0;if (!m->radio_count) m->radio_index=0;return V_RADIO_CHANGED; }
             }
         }
+    } else if (m->page==V_UPDATE) {
+        if ((key==V_SETTINGS && event==V_LONG) || (key==V_DOWN && event==V_CLICK))
+            m->page=V_SETTINGS_PAGE;
+        else if (event==V_CLICK && key==V_UP) return V_CHECK_UPDATE;
+        else if (event==V_CLICK && key==V_SETTINGS) return V_INSTALL_UPDATE;
     } else if (m->page == V_SETTINGS_PAGE) {
         if (key == V_SETTINGS && event == V_LONG) {
             if (m->editing) m->editing=false;
@@ -219,6 +224,7 @@ unsigned vibe_model_key(vibe_model_t *m, vibe_key_t key, vibe_event_t event, uin
             if (key == V_SETTINGS) {
                 if (m->selected==V_SETTING_CONNECT) { m->connection_from_menu=true;m->page=V_CONNECT_GUIDE;return 0; }
                 if (m->selected==V_SETTING_WIFI) return V_START_PROVISION;
+                if (m->selected==V_SETTING_UPDATE) { m->page=V_UPDATE;return V_CHECK_UPDATE; }
                 if (m->selected==V_SETTING_UNPAIR) {
                     if (!m->reset_confirm) { m->reset_confirm=true; return 0; }
                     m->reset_confirm=false; return V_UNPAIR;

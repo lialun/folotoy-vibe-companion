@@ -12,6 +12,12 @@ The Mac job runs `bash macos/build.sh`, including C/Swift protocol tests, univer
 
 All Actions are pinned to full commit SHAs. The build job has `contents: read`; only the tag release job receives `contents: write`.
 
+Tag builds require `VIBE_OTA_RSA_PEM_BASE64` in the protected `firmware-signing` environment. The container mounts the temporary key read-only and the job removes it afterwards. Development builds use a test key. For legacy Vibe with saved settings use the matching signed `Vibe-USB-migration.zip`. See [signing and migration](../../vibe/release.md).
+
+Tag builds also require the independent Ed25519 secret `VIBE_SPARKLE_ED25519` in `macos-signing`. The Mac job verifies the archive signature against the embedded key, signs `appcast.xml`, then passes the feed to the release job for checksums and publication. Development jobs have no update signing key.
+
+The release tag must match `version.txt`. The build checks the SHA-256 fingerprint of the OTA public key before starting the container.
+
 ## Browser flashing
 
 Open `https://ai-passport.folotoy.cn/tools/web-flasher/`, connect the USB JTAG/serial device, select the release's merged `FoloToy-AI-Passport-full.bin`, choose a baud rate such as 460800, and write it from `0x0`. The browser performs local writing and verification; it does not upload the firmware file.

@@ -154,7 +154,12 @@ enum AgentInstaller {
         guard Darwin.rename(temporary.path,file.path)==0 else { throw AgentInstallError(text:"配置保存失败，原文件未修改") }
     }
     static func prepareHelper(at helper:URL=helper)throws {
+        // Hooks are copied outside the bundle, where @rpath cannot find Sparkle.
+#if canImport(Sparkle)
+        let binary=Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/agent-bridge")
+#else
         guard let binary=Bundle.main.executableURL else { throw AgentInstallError(text:"无法定位通知接收程序") }
+#endif
         let content=try Data(contentsOf:binary)
         if (try? Data(contentsOf:helper)) != content { try privateWrite(content,to:helper,backup:false) }
         // Repair a previous installation interrupted between the write and chmod.

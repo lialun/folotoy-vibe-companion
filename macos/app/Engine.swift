@@ -77,6 +77,22 @@ final class Engine {
     private var bootID:Int?
     private var settingsRevision:UInt32?
     private var weatherCapable=false,weatherJob:WeatherFetch?,weatherLocation:WeatherLocation?,weatherGeneration=0,weatherHasAir=false
+    // The device downloads OTA independently after a manual check. Older
+    // firmware does not send an install-finished event, so cover the download
+    // deadline and first-boot validation even if the radio link disappears.
+    private var desktopRestartAfter:TimeInterval = 0
+    var blocksDesktopRestart:Bool {
+        work.sync {
+            active || inputCommands.pendingCount != 0 || pairing || !connectionRequest.isEmpty ||
+            powerSuspended || computerSwitch.requesting || computerSwitch.yielding ||
+            radioPlayback != nil || radioDelivery != nil || radioTransfer != nil ||
+            !pending.isEmpty || firmwareJob != nil || firmwareResult != nil ||
+            ProcessInfo.processInfo.systemUptime < desktopRestartAfter
+        }
+    }
+    private var firmware = FirmwareSchedule()
+    private var firmwareJob: Task<Void,Never>?
+    private var firmwareResult: (body:[String:Any], attempts:Int, deadline:Date)?
     private var nextWeather=Date.distantPast
     private var agentCapable=false,agentMulti=false,computerManagement=false
     private var computers:[PairedComputer]=[],computerRevision=""
@@ -584,6 +600,8 @@ final class Engine {
             }
         }
         flushAgentNotifications()
+        checkFirmware()
+        deliverFirmwareResult()
         refreshWeather();flushQuotas();publish()
     }
     private func receive() {
@@ -703,6 +721,10 @@ final class Engine {
             if reconnect {
                 DispatchQueue.main.async { [weak self] in self?.onQuotaReconnect?() }
             }
+            if body["ota"] as? Int == 1 {
+                firmware.connect()
+                checkFirmware()
+            }
             let revision=(body["settingsRevision"] as? NSNumber)?.uint32Value
             if (reconnect || (revision != nil && revision != settingsRevision)) && pending.isEmpty { request("config.get",extra:[:]) }
             return
@@ -740,6 +762,15 @@ final class Engine {
         case "fixture.reply":benchRun?.reply(body)
 #endif
         case "quota.reply":quotaAcceptanceReply?(body) // No front-end error state.
+        case "firmware.check":
+            if let nonce = VoiceControl.unsigned(body["nonce"]), nonce != 0 {
+                desktopRestartAfter = ProcessInfo.processInfo.systemUptime + 420
+                checkFirmware(manual: nonce)
+            }
+        case "firmware.reply":
+            if let id = body["id"] as? String, id == firmwareResult?.body["id"] as? String {
+                firmwareResult = nil
+            }
         case "weather.reply":
             guard let id=body["id"] as? String,let entry=pending[id],entry.kind=="weather.cache" else{return}
             pending.removeValue(forKey:id)
@@ -859,6 +890,38 @@ final class Engine {
         default: break
         }
     }
+    private func checkFirmware(manual: UInt32 = 0) {
+        guard authenticated, !paused, !powerSuspended,
+              let generation = firmware.begin(now: Date(), manual: manual) else { return }
+        firmwareResult = nil
+        firmwareJob = FirmwareOffer.start { [weak self] offer in
+            self?.work.async { [weak self] in self?.finishFirmware(generation,offer) }
+        }
+    }
+    private func finishFirmware(_ generation: UInt64, _ offer: FirmwareOffer?) {
+        guard let nonce = firmware.finish(generation) else { return }
+        firmwareJob = nil
+        guard authenticated, !paused, !powerSuspended else { return }
+        var result: [String:Any] = ["type":"firmware.result", "id":UUID().uuidString,
+            "nonce":nonce, "ok":offer != nil, "token":token]
+        if let offer {
+            result["version"] = offer.version
+            result["sha256"] = offer.sha256
+            result["size"] = offer.size
+        }
+        firmwareResult = (result, 0, .distantPast)
+        deliverFirmwareResult()
+    }
+    // Isolated from pending config/voice work. Never make an update result
+    // hold up an input command, status heartbeat, or the settings queue.
+    private func deliverFirmwareResult() {
+        guard let result = firmwareResult, authenticated, !paused, !powerSuspended,
+              !active, inputCommands.pendingCount == 0, !computerSwitch.yielding,
+              Date() >= result.deadline else { return }
+        send(result.body)
+        firmwareResult = result.attempts >= 2 ? nil :
+            (result.body, result.attempts+1, Date().addingTimeInterval(2))
+    }
     private func stopWeather() {
         weatherGeneration+=1;weatherJob?.cancel();weatherJob=nil
         pending=pending.filter{$0.value.kind != "weather.cache"}
@@ -946,6 +1009,7 @@ final class Engine {
             guard let self else {return}
             self.voiceTimer?.cancel();self.voiceTimer=nil
             self.bluetooth?.discardVoiceRepair()
+            self.desktopRestartAfter = max(self.desktopRestartAfter,ProcessInfo.processInfo.systemUptime + 10)
             self.inputCommands.voiceFinished(result,now:ProcessInfo.processInfo.systemUptime)
 #if VIBE_VOICE_BENCH
             self.benchRun?.ended(result)
@@ -1050,6 +1114,8 @@ final class Engine {
     private func disconnect(_ message:String,preserveAlerts:Bool=false) {
         waitingForOwner=false
         transportPolicy.reset()
+        firmware.reset()
+        firmwareJob?.cancel();firmwareJob=nil;firmwareResult=nil
         stopWeather();weatherLocation=nil;stopRadioPlayback()
         authenticated=false;pairing=false;connectionMessage="";deviceStandby=false;wifiLastSeen = .distantPast;bleLastSeen = .distantPast;state.powerAvailable=false;state.powerLoading=false
         powerSamples.disconnected()
@@ -1101,6 +1167,30 @@ final class Engine {
             value.processPacket(packet,from:sockaddr_in(),viaBLE:true)
             check(value.agentPending.isEmpty,"uppercase acknowledgements resolve the canonical pending event")
         }
+    }
+    static func testFirmwareDispatch(_ check:(Bool,String)->Void) {
+        let engine=Engine(preview:true)
+        engine.authenticated=true
+        engine.token=String(repeating:"a",count:64)
+        engine.firmware.connect()
+        let generation=engine.firmware.begin(now:Date())!
+        engine.handle(["event":"firmware.check","nonce":UInt32.max,"eid":3])
+        let sample=FirmwareOffer(version:"1.2.1",sha256:String(repeating:"b",count:64),size:0x352000)
+        engine.finishFirmware(generation,sample)
+        let result=engine.firmwareResult?.body ?? [:]
+        check(result["type"] as? String=="firmware.result" && result["nonce"] as? UInt32==UInt32.max &&
+              result["version"] as? String==sample.version && result["sha256"] as? String==sample.sha256 &&
+              result["token"] as? String==engine.token && result["url"]==nil && engine.pending.isEmpty,
+              "manual firmware query shares automatic work and cannot send an install command")
+        engine.handle(["event":"firmware.reply","id":"stale"])
+        check(engine.firmwareResult != nil,"unrelated acknowledgements do not suppress a retry")
+        engine.handle(["event":"firmware.reply","id":result["id"] as! String])
+        check(engine.firmwareResult==nil,"firmware result acknowledged")
+        check(engine.blocksDesktopRestart,"manual firmware check protects the independent device install window")
+        let stale=engine.firmware.begin(now:Date(),manual:8)!
+        engine.disconnect("test")
+        engine.finishFirmware(stale,sample)
+        check(engine.firmwareResult==nil && !engine.firmware.capable,"disconnect discards stale update results")
     }
     static func testQuotaDispatch(_ check:(Bool,String)->Void) {
         do {
@@ -1211,6 +1301,22 @@ final class Engine {
             check(keys.filter{$0==36}.count==1,"Engine dispatches one explicit Enter despite mirrored control retries")
             engine.disconnect("test complete")
         }
+    }
+    static func testDesktopRestart(_ check:(Bool,String)->Void) {
+        let engine=Engine(preview:true,keyboard:Shortcut(permissionCheck:{true},eventSink:{_,_,_ in}),output:TestVoiceOutput())
+        check(!engine.blocksDesktopRestart,"idle companion permits an update")
+        engine.work.sync {
+            _=engine.voice.start([:],shortcut:"ctrl+option+v",now:ProcessInfo.processInfo.systemUptime)
+        }
+        check(engine.blocksDesktopRestart,"voice prevents desktop update")
+        engine.work.sync {engine.voice.cancel(reason:"test")}
+        check(engine.blocksDesktopRestart,"allow input method to commit after voice release")
+        engine.work.sync {engine.desktopRestartAfter=0;engine.pairing=true}
+        check(engine.blocksDesktopRestart,"pairing prevents desktop update")
+        engine.work.sync {engine.pairing=false;engine.radioTransfer=RadioListTransfer()}
+        check(engine.blocksDesktopRestart,"radio transfer prevents desktop update")
+        engine.work.sync {engine.radioTransfer=nil}
+        check(!engine.blocksDesktopRestart,"completed work permits an update")
     }
     private static func testComputerSwitch(_ check:(Bool,String)->Void) {
         var keys:[UInt16]=[]

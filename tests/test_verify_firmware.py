@@ -154,6 +154,15 @@ class FirmwareLayoutTest(unittest.TestCase):
 
 
 class FlashArgsTest(unittest.TestCase):
+    def test_signed_images_keep_both_8mb_headers(self):
+        good = bytes([233, 3, 2, 0x3f])
+        VERIFY.verify_flash_size("--flash_size keep", good, good)
+        for bad in (b"", good[:3], bytes([233, 3, 2, 0x2f])):
+            with self.assertRaises(ValueError):
+                VERIFY.verify_flash_size("--flash_size keep", bad, good)
+            with self.assertRaises(ValueError):
+                VERIFY.verify_flash_size("--flash_size keep", good, bad)
+
     def test_parses_configured_image_offsets(self) -> None:
         offsets = VERIFY.parse_flash_args(
             "--flash_mode dio --flash_size 8MB\n"

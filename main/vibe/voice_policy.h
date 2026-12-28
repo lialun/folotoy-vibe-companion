@@ -7,6 +7,10 @@ enum {
     V_VOICE_RETAIN_MS=600,
     V_VOICE_HISTORY_MS=3000,
     V_VOICE_MAX_HISTORY=30,
+    // One maximum-MTU audio frame is four notifications. Under controller
+    // pressure, give the receiver one 200 ms receipt interval plus two ticks.
+    V_VOICE_BUSY_PACKETS=4,
+    V_VOICE_RECEIPT_WAIT_MS=240,
     V_VOICE_RETRY_MS=20,
     V_VOICE_RETRY_MAX_MS=80,
     V_VOICE_MAX_TRIES=8,

@@ -228,13 +228,20 @@ static void theme_controls(void) {
     assert(tap(&m,V_UP,3000)==V_PREFS_CHANGED && m.theme_mode==V_THEME_SCHEDULED);
     assert(m.brightness==50 && m.volume==80 && m.screen_seconds==15);
     assert(tap(&m,V_SETTINGS,3100)==0 && !m.editing);
-    tap(&m,V_DOWN,3150);assert(m.selected==V_SETTING_CONNECT);
-    tap(&m,V_DOWN,3200);assert(m.selected==V_SETTING_WIFI);
-    assert(tap(&m,V_SETTINGS,3300)==V_START_PROVISION);
-    tap(&m,V_DOWN,3400);assert(m.selected==V_SETTING_UNPAIR);
-    assert(tap(&m,V_SETTINGS,3500)==0 && m.reset_confirm);
-    assert(tap(&m,V_SETTINGS,3600)==V_UNPAIR && !m.reset_confirm);
-    hold(&m,V_SETTINGS,3700);assert(m.page==V_FUNCTIONS && m.timer==V_TIMER_RUNNING);
+    tap(&m,V_DOWN,3200);assert(m.selected==V_SETTING_UPDATE);
+    assert(tap(&m,V_SETTINGS,3300)==V_CHECK_UPDATE && m.page==V_UPDATE);
+    assert(tap(&m,V_UP,3400)==V_CHECK_UPDATE);
+    assert(tap(&m,V_SETTINGS,3500)==V_INSTALL_UPDATE);
+    assert(tap(&m,V_DOWN,3600)==0 && m.page==V_SETTINGS_PAGE && m.selected==V_SETTING_UPDATE);
+    tap(&m,V_UP,3700);assert(m.selected==V_SETTING_THEME);
+    tap(&m,V_DOWN,3800);assert(m.selected==V_SETTING_UPDATE);
+    tap(&m,V_DOWN,3900);assert(m.selected==V_SETTING_CONNECT);
+    tap(&m,V_DOWN,4000);assert(m.selected==V_SETTING_WIFI);
+    assert(tap(&m,V_SETTINGS,4100)==V_START_PROVISION);
+    tap(&m,V_DOWN,4200);assert(m.selected==V_SETTING_UNPAIR);
+    assert(tap(&m,V_SETTINGS,4300)==0 && m.reset_confirm);
+    assert(tap(&m,V_SETTINGS,4400)==V_UNPAIR && !m.reset_confirm);
+    hold(&m,V_SETTINGS,4500);assert(m.page==V_FUNCTIONS && m.timer==V_TIMER_RUNNING);
 }
 static void exit_preserves_time(void) {
     vibe_model_t m;vibe_model_init(&m,0);m.focus_minutes=1;

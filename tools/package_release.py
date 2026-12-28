@@ -27,6 +27,12 @@ def main() -> None:
         parser.error("release directory must contain only the ZIP matching its Mac DMG")
     files = [output / "FoloToy-AI-Passport-full.bin", dmg[0], zip_file,
              output / "THIRD_PARTY_NOTICES.txt"]
+    feed = output / "appcast.xml"
+    if feed.exists():
+        files.append(feed)
+    migration = output / "Vibe-USB-migration.zip"
+    if migration.exists():
+        files.append(migration)
     for path in files:
         if not path.is_file() or not path.stat().st_size:
             parser.error(f"missing or empty release file: {path.name}")

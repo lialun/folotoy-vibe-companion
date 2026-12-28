@@ -16,7 +16,7 @@ typedef struct {
     uint64_t created;
     uint32_t sequence,last_repair_id;
     uint8_t pending, repair, tries[2], requests;
-    bool valid,received;
+    bool valid,received,wifi_submitted;
 } vibe_voice_tx_slot_t;
 
 typedef struct {
@@ -30,6 +30,8 @@ typedef struct {
     uint8_t failures[2];
     bool recording, ready, cancelled;
     bool feedback,receiver_done;
+    unsigned hci_sent,hci_processed,hci_pending;
+    uint64_t pressure_until;
     unsigned retention_ms;
     uint32_t produced,feedback_id,retire_before;
     unsigned confirmed,retired;
@@ -57,6 +59,7 @@ bool vibe_voice_tx_enqueue(vibe_voice_tx_t *tx, const void *body, size_t length,
  * never charges the request budget twice. Zero preserves legacy behavior. */
 bool vibe_voice_tx_repair(vibe_voice_tx_t *tx, uint64_t session, uint32_t sequence,
                           unsigned links, uint64_t now,uint32_t request_id);
+void vibe_voice_tx_observe_ble(vibe_voice_tx_t *tx,unsigned sent,unsigned processed,uint64_t now);
 bool vibe_voice_tx_take(vibe_voice_tx_t *tx, unsigned leg, uint64_t now,
                         uint8_t body[VIBE_VOICE_BODY], vibe_voice_tx_ticket_t *ticket);
 void vibe_voice_tx_complete(vibe_voice_tx_t *tx, const vibe_voice_tx_ticket_t *ticket,

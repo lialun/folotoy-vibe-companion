@@ -66,7 +66,11 @@ struct CompanionView:View {
                     catch { model.result=error.localizedDescription;model.loginEnabled=SMAppService.mainApp.status == .enabled }
                 }
                 if let version=AppMetadata.version {
+#if canImport(Sparkle)
+                    DesktopUpdateButton(version:version).disabled(model.preview)
+#else
                     Text("v"+version).font(.system(size:9,design:.monospaced)).foregroundStyle(Palette.muted.opacity(0.6))
+#endif
                 }
             }.padding(20)
         }.frame(maxHeight:.infinity).background(Palette.sidebar)

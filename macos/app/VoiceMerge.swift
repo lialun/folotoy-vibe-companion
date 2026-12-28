@@ -25,6 +25,7 @@ struct VoiceMerge {
     var received:Int {seen.count}
     var buffered:Int {blocks.count}
     var complete:Bool {endCount.map{next >= $0} ?? false}
+    var remainingAfterEnd:Int {endCount.map{Int($0)-Int(next)} ?? 0}
     var receiptMask:UInt32 {
         blocks.keys.reduce(UInt32(0)) {mask,sequence in
             sequence>=next && sequence-next<32 ? mask | (UInt32(1)<<(sequence-next)):mask

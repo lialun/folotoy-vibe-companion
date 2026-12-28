@@ -19,6 +19,7 @@ LV_FONT_DECLARE(buddy_font_16);
 LV_FONT_DECLARE(vibe_font_20);
 static lv_font_t body,small,numbers16,numbers20,numbers36;
 #define HOME_TOP 24
+#define SETTINGS_ROWS 6
 #define KEY_RAIL_X 221
 typedef struct { uint32_t bg,panel,edge,ink,muted,accent,amber,focus,rest,weather; } palette_t;
 /* Warm mineral canvas. Neutral text provides hierarchy; saturated inks mark
@@ -124,27 +125,41 @@ static void create_home(void) {
     box(setting_extra,3,0,10,2,MUTED,0);
     lv_obj_t *settings_icon=label(setting_extra,0,6,16,&lv_font_montserrat_14,MUTED);put(settings_icon,LV_SYMBOL_SETTINGS);
 }
+#include "ui_update.inc"
 static void create_page(vibe_page_t kind) {
     page=box(screen,0,HOME_TOP,240,320-HOME_TOP,BG,0);
     page_title=label(page,12,8,198,&body,INK);
     page_subtitle=label(page,12,38,198,&small,MUTED);
     page_value=label(page,12,70,198,&lv_font_montserrat_28,ACCENT);
-    if (kind==V_POMODORO || kind==V_RADIO_EXIT) {
+    if (kind==V_UPDATE) create_update();
+    else if (kind==V_POMODORO || kind==V_RADIO_EXIT) {
         lv_obj_set_pos(page_value,12,94);
         lv_obj_set_style_text_font(page_value,kind==V_RADIO_EXIT?&body:&lv_font_montserrat_48,0);
         if (kind==V_RADIO_EXIT) lv_obj_set_height(page_value,48);
-    } else for (int i=0;i<(kind==V_FUNCTIONS?2:V_SETTING_COUNT);i++) {
+    } else for (int i=0;i<(kind==V_FUNCTIONS?2:SETTINGS_ROWS);i++) {
         int top=(kind==V_FUNCTIONS || kind==V_SETTINGS_PAGE)?44:62;
         bool functions=kind==V_FUNCTIONS;
-        rows[i]=box(page,8,functions?66+i*66:top+i*34,204,functions?58:28,PANEL,functions?0:6);
-        row_text[i]=label(rows[i],functions?45:8,functions?17:0,functions?128:120,&body,INK);
-        row_value[i]=label(rows[i],functions?12:132,functions?18:4,functions?23:62,&small,ACCENT);
+        rows[i]=box(page,8,functions?66+i*66:top+i*39,204,functions?58:32,PANEL,functions?0:6);
+        row_text[i]=label(rows[i],functions?45:8,functions?17:2,functions?96:120,&body,INK);
+        row_value[i]=label(rows[i],functions?12:132,functions?18:6,functions?23:62,&small,ACCENT);
         lv_obj_set_style_radius(row_value[i],3,0);
         lv_obj_set_style_text_align(row_value[i],LV_TEXT_ALIGN_RIGHT,0);
         if (functions) {
             lv_obj_set_style_border_side(rows[i],LV_BORDER_SIDE_LEFT,0);
             lv_obj_set_style_border_color(rows[i],lv_color_hex(ACCENT),0);
         }
+    }
+    if (kind==V_FUNCTIONS) {
+        // Reuse this page's unused subtitle. The badge belongs to Settings,
+        // so selection changes never move it to the radio row.
+        lv_obj_set_parent(page_subtitle,rows[0]);
+        lv_obj_set_width(page_subtitle,44);
+        lv_obj_align(page_subtitle,LV_ALIGN_RIGHT_MID,-14,0);
+        lv_obj_set_style_text_align(page_subtitle,LV_TEXT_ALIGN_CENTER,0);
+        lv_obj_set_style_radius(page_subtitle,6,0);
+        lv_obj_set_style_bg_opa(page_subtitle,LV_OPA_COVER,0);
+        tint(page_subtitle,AMBER);text_color(page_subtitle,BG);
+        put(page_subtitle,"新版");
     }
     const int key_y[]={6,111,248};
     for (int i=0;i<3;i++) {
@@ -156,7 +171,18 @@ static void create_page(vibe_page_t kind) {
     box(page_back,3,0,10,2,MUTED,0);
     lv_obj_t *back=label(page_back,0,6,16,&lv_font_montserrat_14,MUTED);put(back,LV_SYMBOL_LEFT);
 }
+static atomic_bool rendered;
+static bool update_badge;
+bool vibe_ui_rendered(void) { return atomic_load(&rendered); }
 static void status_ble_draw(lv_event_t *event) {
+    atomic_store(&rendered,true);
+    if (update_badge) {
+        lv_draw_label_dsc_t icon;lv_draw_label_dsc_init(&icon);
+        icon.font=&lv_font_montserrat_14;icon.color=lv_color_hex(AMBER);
+        icon.text=LV_SYMBOL_DOWNLOAD;icon.text_static=1;
+        lv_area_t area={137,7,152,24};
+        lv_draw_label(lv_event_get_layer(event),&icon,&area);
+    }
     if (!status_ble) return;
     lv_draw_label_dsc_t text;lv_draw_label_dsc_init(&text);
     text.font=&lv_font_montserrat_16;text.color=lv_color_hex(graphic_color(ACCENT));
@@ -324,6 +350,11 @@ void vibe_ui_refresh(void) {
     if (s.battery>=0 && s.battery<=100) snprintf(text,sizeof(text),"%d%% %s",s.battery,battery_icon);
     else snprintf(text,sizeof(text),"--%% %s",LV_SYMBOL_BATTERY_EMPTY);
     put(battery,text);
+    if (update_badge!=(s.update.latest[0]!=0)) {
+        update_badge=!update_badge;
+        const lv_area_t area={137,7,152,24};
+        lv_obj_invalidate_area(screen,&area);
+    }
     if (drawn_page!=m.page) {
         radio_slide_stop();
         if (home) { lv_obj_delete(home); home=NULL; }
@@ -335,6 +366,8 @@ void vibe_ui_refresh(void) {
     onboarding_refresh(&m,&s);
     if (vibe_model_connection_page(m.page) || m.page==V_PROVISION) {
         /* Drawn on the root above, with the same physical key rail. */
+    } else if (m.page==V_UPDATE) {
+        render_update(&m,&s);
     } else if (m.page==V_HOME) {
         const char *state="语音输入就绪",*hint="",*value="";
         if (m.recording) { state="正在输入";hint="松开上键，完成输入";snprintf(text,sizeof(text),"%02u:%02u",(unsigned)((now-m.recording_since_ms)/60000),(unsigned)((now-m.recording_since_ms)/1000%60));value=text; }
@@ -400,14 +433,14 @@ void vibe_ui_refresh(void) {
         if (lv_obj_get_width(page_marks[2])!=(setup?10:3)) {
             lv_obj_set_width(page_marks[2],setup?10:3);lv_obj_set_x(page_marks[2],KEY_RAIL_X+(setup?3:7));
         }
-        if (!exiting) for (int i=0;i<(m.page==V_FUNCTIONS?2:V_SETTING_COUNT);i++) {
+        if (!exiting) for (int i=0;i<(m.page==V_FUNCTIONS?2:SETTINGS_ROWS);i++) {
             bool visible=m.page==V_SETTINGS_PAGE || m.page==V_FUNCTIONS ||
                 (m.page==V_PROVISION && (i==0 || i==1 || i==3 || i==4));
             show(rows[i],visible);
         }
         if (m.page!=V_POMODORO && m.page!=V_RADIO_EXIT) put(page_value,"");
         if (m.page==V_FUNCTIONS) {
-            put(page_title,"更多功能"); subtitle(&m,&s,"");
+            put(page_title,"更多功能"); show(page_subtitle,update_badge);
             static const char *names[]={"设备设置","收音机"},*symbols[]={LV_SYMBOL_SETTINGS,LV_SYMBOL_AUDIO};
             for (unsigned i=0;i<2;i++) {
                 bool selected=m.selected==i;
@@ -416,14 +449,23 @@ void vibe_ui_refresh(void) {
                 if (lv_obj_get_style_border_width(rows[i],0)!=(selected?3:0)) lv_obj_set_style_border_width(rows[i],selected?3:0,0);
             }
         } else if (m.page==V_SETTINGS_PAGE) {
-            put(page_title,"设备设置"); subtitle(&m,&s,"");
-            const char *names[]={"屏幕亮度","设备音量","自动息屏","屏幕主题","连接电脑","Wi-Fi","解除配对"};
+            snprintf(text,sizeof(text),"设备设置    %u / %u",m.selected+1,(unsigned)V_SETTING_COUNT);
+            put(page_title,text); subtitle(&m,&s,"");
+            static const char *const names[V_SETTING_COUNT]={
+                [V_SETTING_BRIGHTNESS]="屏幕亮度", [V_SETTING_VOLUME]="设备音量",
+                [V_SETTING_SCREEN_TIMEOUT]="自动息屏", [V_SETTING_THEME]="屏幕主题",
+                [V_SETTING_UPDATE]="系统更新", [V_SETTING_CONNECT]="连接电脑",
+                [V_SETTING_WIFI]="Wi-Fi", [V_SETTING_UNPAIR]="解除配对"
+            };
             const char *themes[]={"暗色","亮色","自动"};
-            for (int i=0;i<V_SETTING_COUNT;i++) {
+            unsigned first=m.selected>=SETTINGS_ROWS?m.selected+1-SETTINGS_ROWS:0;
+            for (unsigned slot=0;slot<SETTINGS_ROWS;slot++) {
+                unsigned i=first+slot;
                 text[0]=0;
                 if (i<3) snprintf(text,sizeof(text),"%u%s",i==0?m.brightness:i==1?m.volume:m.screen_seconds,i==2?" 秒":"%");
+                if (i==V_SETTING_UPDATE && update_badge) strcpy(text,"新版");
                 if (i==V_SETTING_THEME) snprintf(text,sizeof(text),"%s",themes[m.theme_mode<=V_THEME_SCHEDULED?m.theme_mode:V_THEME_SCHEDULED]);
-                row(i,i==V_SETTING_UNPAIR&&m.reset_confirm?"解除所有电脑？":names[i],text,m.selected==(unsigned)i,m.editing && m.selected==(unsigned)i);
+                row(slot,i==V_SETTING_UNPAIR&&m.reset_confirm?"解除所有电脑？":names[i],text,m.selected==(unsigned)i,m.editing && m.selected==(unsigned)i);
             }
         } else if (m.page==V_POMODORO) {
             bool armed=m.timer==V_TIMER_ARMED;
