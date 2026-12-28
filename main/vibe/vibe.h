@@ -21,7 +21,7 @@ extern "C" {
 #endif
 
 #define VIBE_PORT 33333
-#define VIBE_DISCOVERY_MAX 608
+#define VIBE_DISCOVERY_MAX 704
 typedef struct {
     vibe_update_view_t update;
     vibe_connection_request_t connection_request;
@@ -71,6 +71,8 @@ void vibe_network_wake(void);
 void vibe_network_radio_activity(bool active);
 bool vibe_network_voice_active(void);
 void vibe_network_release(void);
+/* Controller-only. Retain the final acknowledgement across revocation. */
+void vibe_network_release_reply_take(char *reply);
 /* Called by the controller under v_mutex, only after credential persistence. */
 void vibe_network_commit(const char *client);
 bool vibe_connection_approved(const char *token,const char *client,const char *request);

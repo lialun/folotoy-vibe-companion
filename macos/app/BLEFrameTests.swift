@@ -38,5 +38,26 @@ enum BLEFrameTests {
         completed=nil
         for fragment in voice.dropFirst() {completed=receiver.accept(fragment,now:now) ?? completed}
         check(completed==audio,"malformed control cannot discard unrelated voice progress")
+
+        let firmware=Data([8])+Data(repeating:0x5a,count:1036)
+        for mtu in [20,182,244] {
+            let parts=BLEFrame.fragments(firmware,identifier:42,limit:mtu)
+            var decoder=BLEFrame(),buffer=BLEWriteBuffer()
+            check(parts.allSatisfy{$0[2]&4==0} && parts.compactMap{decoder.accept($0)}==[firmware],
+                  "firmware uses the ordinary assembly, not radio ingress")
+            check(buffer.append(parts,radio:false,firmware:true) && buffer.firstKind == .radio &&
+                  !buffer.append(parts,radio:false,firmware:true),"one paced firmware block at a time")
+            _=buffer.append([Data([9])],radio:false,voice:true)
+            check(buffer.first==Data([9]),"voice overtakes an unstarted firmware block")
+            buffer.acknowledge();buffer.acknowledge()
+            _=buffer.append([Data([7])],radio:false,voice:true)
+            check(buffer.first==parts[1],"a started firmware block retains its fragment order")
+            buffer.discardRadio(writing:false)
+            check(buffer.firmwarePending,"radio cleanup cannot discard firmware")
+            _=buffer.discardFirmware(writing:true)
+            check(buffer.firstCancelled && buffer.count==2,"retain the outstanding ATT completion only")
+            buffer.acknowledge()
+            check(buffer.first==Data([7]) && !buffer.firmwarePending,"late completion preserves voice")
+        }
     }
 }

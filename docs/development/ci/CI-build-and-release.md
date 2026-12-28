@@ -4,6 +4,8 @@
 
 # Automated Build and Release
 
+For a new tag, the release job checks for an existing GitHub release or draft before publishing. If the tag already has one, the job keeps its notes, firmware, signed feed, and matching desktop archive intact. This preserves the exact files tested on hardware across workflow reruns. A failed release lookup stops publication.
+
 `.github/workflows/build-firmware.yml` builds firmware and the universal Vibe Companion Mac app for version tags (`vMAJOR.MINOR.PATCH`) and manual dispatch. Ordinary branch pushes do not trigger it. Manual branch runs only upload Actions artifacts; pushing a release tag publishes a release after all validation jobs pass. Review files and obtain publishing authorization before pushing a tag. Keep this page synchronized with the workflow.
 
 The checks job runs `./tools/validate.sh --static`. The build job restores ccache, runs `./tools/validate.sh --firmware` with ESP-IDF 5.5.3 for ESP32-C3, verifies the bootloader, partition table, and application at the offsets generated in `flash_args`, checks the 8 MB Flash arguments and configured partition layout, then uploads `FoloToy-AI-Passport-full.bin`. The repository default places these images at `0x0`, `0x8000`, and `0x10000`; user-defined partition tables may change the application offset.

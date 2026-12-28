@@ -122,7 +122,8 @@ final class BluetoothLink:NSObject,CBCentralManagerDelegate,CBPeripheralDelegate
     @discardableResult func send(_ packet:Data,voice:Bool=false)->Bool {
         guard let peripheral=selected,let rx=rx,peripheral.state == .connected else { return false }
         sequence &+= 1
-        let radio=packet.first==5
+        let radio=packet.first==5,firmware=packet.first==8
+        if firmware && frames.firmwarePending {return false}
         // Keep one write kind for control and repairs so CoreBluetooth cannot
         // interleave their assemblies. Credits bound fragments; pacing below
         // separately bounds production of complete background requests.
@@ -132,8 +133,16 @@ final class BluetoothLink:NSObject,CBCentralManagerDelegate,CBPeripheralDelegate
         // Prepare/Execute Write support in the peripheral.
         let limit=min(244,peripheral.maximumWriteValueLength(for:.withoutResponse),peripheral.maximumWriteValueLength(for:kind))
         let parts=BLEFrame.fragments(packet,identifier:sequence,limit:limit,media:radio)
-        guard frames.append(parts,radio:radio,key:radio ? Data(packet.prefix(13)):nil,voice:voice,feedback:packet.first==7,writing:flight.inFlight) else { return false }
+        guard frames.append(parts,radio:radio,key:radio ? Data(packet.prefix(13)):nil,voice:voice,feedback:packet.first==7,firmware:firmware,writing:flight.inFlight) else { return false }
         writeNext(peripheral,rx);return true
+    }
+    @discardableResult func sendFirmware(_ packet:Data)->Bool {
+        guard isActive,packet.first==8,packet.count==1037 || packet.count==14 else{return false}
+        return send(packet)
+    }
+    func discardFirmware() {
+        let removed=frames.discardFirmware(writing:flight.inFlight);applyRemoval(removed)
+        if let peripheral=selected,let rx {writeNext(peripheral,rx)}
     }
     func sendVoiceRepair(_ packet:Data,completion:@escaping VoiceRepairCompletion) {
         guard let peripheral=selected,let rx,peripheral.state == .connected else {

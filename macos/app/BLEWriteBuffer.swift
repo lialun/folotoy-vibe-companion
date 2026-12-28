@@ -10,11 +10,13 @@ struct BLEWriteBuffer {
         let fragments:[Data],radio:Bool,key:Data?,repair:Repair?
         var voice=false
         var feedback=false
+        var firmware=false
         var offset=0
         var cancelled=false
         var remaining:Int {fragments.count-offset}
         var first:Data {fragments[offset]}
-        var kind:BLEWritePacing.Kind {radio ? .radio:voice ? .voice:.control}
+        // Share the media pacing budget, never the radio wire format or ACKs.
+        var kind:BLEWritePacing.Kind {radio || firmware ? .radio:voice ? .voice:.control}
     }
     private var packets=[Packet]()
     var firstIsRadio:Bool {packets.first?.radio ?? false}
@@ -22,10 +24,12 @@ struct BLEWriteBuffer {
     var firstCancelled:Bool {packets.first?.cancelled ?? false}
     var first:Data? {packets.first?.first}
     var isEmpty:Bool {packets.isEmpty}
+    var firmwarePending:Bool {packets.contains(where:{$0.firmware})}
     var count:Int {packets.reduce(0){$0+$1.remaining}}
 
-    mutating func append(_ frames:[Data],radio:Bool,key:Data?=nil,repair:Repair?=nil,voice:Bool=false,feedback:Bool=false,writing:Bool=false)->Bool {
+    mutating func append(_ frames:[Data],radio:Bool,key:Data?=nil,repair:Repair?=nil,voice:Bool=false,feedback:Bool=false,firmware:Bool=false,writing:Bool=false)->Bool {
         guard !frames.isEmpty,!(radio && (repair != nil || voice)) else {return false}
+        if firmware && (radio || voice || feedback || repair != nil || firmwarePending) {return false}
         if radio,let key,packets.contains(where:{$0.key==key}) {return true}
         if repair != nil,packets.contains(where:{$0.repair != nil}) {return false}
         if feedback {
@@ -33,8 +37,8 @@ struct BLEWriteBuffer {
                 !packet.feedback || (index==0 && (writing || packet.offset>0))
             }.map{$0.element}
         }
-        guard count+frames.count <= (radio ? 128:256) else {return false}
-        let packet=Packet(fragments:frames,radio:radio,key:key,repair:repair,voice:voice || repair != nil,feedback:feedback)
+        guard count+frames.count <= (radio || firmware ? 128:256) else {return false}
+        let packet=Packet(fragments:frames,radio:radio,key:key,repair:repair,voice:voice || repair != nil,feedback:feedback,firmware:firmware)
         // Preserve an actual assembly, including its first ATT write awaiting
         // acknowledgement. A pacing delay has no assembly to protect.
         if packet.voice,!packets.isEmpty {
@@ -89,6 +93,7 @@ struct BLEWriteBuffer {
     }
 
     @discardableResult mutating func discardRadio(writing:Bool)->Removal {remove(writing:writing){$0.radio}}
+    @discardableResult mutating func discardFirmware(writing:Bool)->Removal {remove(writing:writing){$0.firmware}}
 
     private mutating func remove(writing:Bool,where matches:(Packet)->Bool)->Removal {
         var kept=[Packet](),results=[RepairResult](),headRemoved=false

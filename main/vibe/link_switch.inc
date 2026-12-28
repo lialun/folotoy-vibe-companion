@@ -2,10 +2,10 @@
  * its input session. A request is bound to this boot and owner generation, so
  * a delayed mirror can never take the device back after another handover. */
 static struct {
-    bool active,ble;
+    bool active,ble,mirrored;
     uint32_t owner;
     uint64_t until,sent;
-    struct sockaddr_in target;
+    struct sockaddr_in target,alternate;
     char client[37],token[65],request[37],name[49];
 } computer_switch;
 
@@ -16,7 +16,7 @@ static bool switch_uint(cJSON *o,const char *key,uint32_t *out) {
     *out=(uint32_t)v->valuedouble;return true;
 }
 static bool switch_input_busy(void) {
-    return v_model.recording || voice_streaming || !vibe_input_idle() ||
+    return update_busy(v_status.update.phase) || v_model.recording || voice_streaming || !vibe_input_idle() ||
         (v_status.audio_busy && !v_model.radio_active) || v_status.provisioning;
 }
 static void switch_event(const char *event) {
@@ -29,28 +29,32 @@ static void switch_abort(const char *reason) {
     if (!computer_switch.active) return;
     switch_event("connection.resume");
     connection_reply(&computer_switch.target,computer_switch.ble,computer_switch.request,reason);
+    if (computer_switch.mirrored) connection_reply(&computer_switch.alternate,!computer_switch.ble,computer_switch.request,reason);
     memset(&computer_switch,0,sizeof(computer_switch));
     xSemaphoreTake(v_mutex,portMAX_DELAY);v_status.switching=false;vibe_input_switching(false);xSemaphoreGive(v_mutex);
 }
 static void switch_commit(void) {
     struct sockaddr_in old_wifi={0},old_ble={0};bool had_ble=false;
+    struct sockaddr_in wifi=computer_switch.ble?computer_switch.alternate:computer_switch.target;
+    struct sockaddr_in ble=computer_switch.ble?computer_switch.target:computer_switch.alternate;
+    bool has_ble=ble.sin_port && ble_endpoint_current(&ble);
     xSemaphoreTake(v_mutex,portMAX_DELAY);xSemaphoreTake(peer_mutex,portMAX_DELAY);
-    bool allowed=computer_switch.active && computer_switch.owner==owner_generation && !release_after_send &&
+    bool allowed=(wifi.sin_port || has_ble) &&computer_switch.active && computer_switch.owner==owner_generation && !release_after_send &&
         !switch_input_busy() && vibe_trusted_matches(&v_computers,computer_switch.client,computer_switch.token);
     if (allowed) {
         old_wifi=peer;old_ble=ble_peer;had_ble=ble_owner;
         select_owner_locked(computer_switch.client,computer_switch.token);
-        if (computer_switch.ble) {ble_owner=true;ble_peer=computer_switch.target;ble_seen=vibe_now();}
-        else {peer=computer_switch.target;wifi_seen=vibe_now();}
-        v_status.peer_seen_ms=vibe_now();v_status.ble_peer=computer_switch.ble;
+        if (has_ble) {ble_owner=true;ble_peer=ble;ble_seen=vibe_now();}
+        if (wifi.sin_port) {peer=wifi;wifi_seen=vibe_now();}
+        v_status.peer_seen_ms=vibe_now();v_status.ble_peer=has_ble;
         v_status.switching=false;
         vibe_input_switching(false);
         snprintf(v_status.notice,sizeof(v_status.notice),"%.24s",computer_switch.name);
     }
     xSemaphoreGive(peer_mutex);xSemaphoreGive(v_mutex);
     if (!allowed) {switch_abort("busy");return;}
-    connection_reply(&computer_switch.target,computer_switch.ble,computer_switch.request,"switched");
-    hello_to(&computer_switch.target,computer_switch.ble,true,true,true);
+    if (wifi.sin_port) {connection_reply(&wifi,false,computer_switch.request,"switched");hello_to(&wifi,false,true,true,true);}
+    if (has_ble) {connection_reply(&ble,true,computer_switch.request,"switched");hello_to(&ble,true,true,true,true);}
     if (old_wifi.sin_port) hello_to(&old_wifi,false,false,true,true);
     if (had_ble) hello_to(&old_ble,true,false,true,true);
     memset(&computer_switch,0,sizeof(computer_switch));
@@ -58,7 +62,7 @@ static void switch_commit(void) {
 static void switch_tick(uint64_t now) {
     if (!computer_switch.active) return;
     xSemaphoreTake(v_mutex,portMAX_DELAY);xSemaphoreTake(peer_mutex,portMAX_DELAY);
-    bool current=computer_switch.owner==owner_generation && !release_after_send && !v_status.provisioning;
+    bool current=computer_switch.owner==owner_generation && !release_after_send && !v_status.provisioning && !update_busy(v_status.update.phase);
     xSemaphoreGive(peer_mutex);xSemaphoreGive(v_mutex);
     if (!current || now>=computer_switch.until) {switch_abort("unavailable");return;}
     if (!computer_switch.sent || now-computer_switch.sent>=400) {
@@ -103,6 +107,9 @@ static bool switch_receive(cJSON *o,const struct sockaddr_in *from,bool ble,uint
     if (owner!=current) {connection_reply(from,ble,request,"stale");return true;}
     if (computer_switch.active) {
         bool duplicate=!strcmp(computer_switch.request,request) && !strcmp(computer_switch.client,client);
+        if (duplicate && ble!=computer_switch.ble && !strcmp(token,computer_switch.token)) {
+            computer_switch.alternate=*from;computer_switch.mirrored=true;
+        }
         connection_reply(from,ble,request,duplicate?"preparing":"busy");return true;
     }
     if (busy) {connection_reply(from,ble,request,"busy");return true;}

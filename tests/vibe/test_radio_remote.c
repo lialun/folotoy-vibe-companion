@@ -81,7 +81,8 @@ static void fill(void) {
         vibe_radio_remote_receive(packet,sizeof(packet),owner,produced%2);++produced;
     }
 }
-void vibe_send_json_both(const char *json) {
+void vibe_send_json_owned(const char *json,uint32_t generation,vibe_delivery_t delivery) {
+    assert(delivery==V_DELIVERY_BOTH && generation==1);
     assert(!lock);cJSON *o=cJSON_Parse(json);assert(o);const char *event=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o,"event"));assert(event);
     if(!strcmp(event,"radio.open")) {assert(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(o,"format"))==V_RADIO_FORMAT);++opens;fill();if(source_fail)vibe_radio_remote_status(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o,"session")),true);}
     else if(!strcmp(event,"radio.progress")) {++acks;fill();}

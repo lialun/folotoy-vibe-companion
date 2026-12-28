@@ -80,6 +80,11 @@ int main(void) {
     assert(!post((void *)2,7,42,ble,1));
     assert(!post((void *)2,7,42,maximum,VIBE_JSON_MAX+2));
     assert(!allocations);
+    uint8_t relay[1037]={8};
+    assert(post((void *)2,7,42,relay,sizeof(relay)) && allocations==1);
+    release(queued_ble);
+    assert(post((void *)2,7,42,relay,14) && allocations==1);release(queued_ble);
+    assert(!post((void *)2,7,42,relay,13) && !post((void *)2,7,42,relay,sizeof(relay)-1) && !allocations);
     uint8_t radio[818]={5};
     assert(post((void *)2,7,42,radio,sizeof(radio)) && allocations==1);
     release(queued_ble);assert(!allocations);
@@ -90,9 +95,6 @@ int main(void) {
     rx=queued_ble;assert(rx->length==sizeof(feedback) && rx->bytes[0]==V_VOICE_FEEDBACK_TYPE);release(rx);
     assert(!post((void *)2,7,42,feedback,sizeof(feedback)-1) && !allocations);
     full=true;assert(!post((void *)2,7,42,feedback,sizeof(feedback)) && !allocations);full=false;
-    assert(vibe_ble_ingress_disconnect((void *)2,7) && allocations==1);
-    rx=queued_ble;assert(rx->length==0 && rx->handle==7);release(rx);
-    full=true;assert(!vibe_ble_ingress_disconnect((void *)2,7) && !allocations);full=false;
     assert(vibe_outbound_post((void *)3,"{\"event\":\"voice.start\"}",7,V_DELIVERY_CRITICAL) && allocations==1);
     assert(outbound.owner==7 && vibe_outbound_current(&outbound,7,false));
     assert(!vibe_outbound_current(&outbound,8,false) && !vibe_outbound_current(&outbound,7,true));

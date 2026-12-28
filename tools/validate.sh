@@ -197,6 +197,9 @@ run_static_checks() {
         tests/vibe/test_connection.c main/vibe/voice_tx.c main/vibe/trusted_computers.c main/vibe/agent_alert.c main/vibe/quota.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_vibe_connection"
     "${test_dir}/test_vibe_connection"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe -Itests/vibe/vendor/cjson \
+        tests/vibe/test_dual_control.c "${test_dir}/vibe_json.o" -lm -o "${test_dir}/test_dual_control"
+    "${test_dir}/test_dual_control"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe -Itests/vibe/vendor/cjson \
         tests/vibe/test_computer_management.c main/vibe/trusted_computers.c main/vibe/agent_alert.c "${test_dir}/vibe_json.o" -o "${test_dir}/test_vibe_computer_management"
     "${test_dir}/test_vibe_computer_management"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain/vibe \

@@ -20,7 +20,8 @@ typedef enum {
     UPDATE_OK, UPDATE_NOT_READY, UPDATE_OFFLINE, UPDATE_CLOCK, UPDATE_BLE,
     UPDATE_MEMORY, UPDATE_LAYOUT, UPDATE_CONNECT, UPDATE_HTTP, UPDATE_SIZE,
     UPDATE_TIMEOUT, UPDATE_SHORT, UPDATE_RANGE, UPDATE_VERSION_MISMATCH,
-    UPDATE_FLASH, UPDATE_HASH, UPDATE_SIGNATURE, UPDATE_SELECTOR, UPDATE_BATTERY
+    UPDATE_FLASH, UPDATE_HASH, UPDATE_SIGNATURE, UPDATE_SELECTOR, UPDATE_BATTERY,
+    UPDATE_RELAY_LOST, UPDATE_RELAY_FETCH, UPDATE_RELAY_STALE, UPDATE_DNS
 } vibe_update_error_t;
 typedef struct {
     vibe_update_phase_t phase;
@@ -28,6 +29,7 @@ typedef struct {
     unsigned retries;
     char current[V_UPDATE_VERSION], latest[V_UPDATE_VERSION];
     unsigned percent;
+    bool relay;
 } vibe_update_view_t;
 static inline bool update_power_ok(int percent) { return percent>50 && percent<=100; }
 static inline bool update_busy(vibe_update_phase_t s) {

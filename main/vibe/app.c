@@ -1,4 +1,5 @@
 #include "vibe.h"
+#include "dual_control.h"
 #include "radio/catalog_service.h"
 #include "radio/remote.h"
 #include "radio/stream.h"
@@ -113,13 +114,7 @@ static void model_from_prefs(void) {
     v_model.focus_minutes=v_prefs.focus_minutes; v_model.break_minutes=v_prefs.break_minutes;
     v_model.theme_mode=(vibe_theme_mode_t)v_status.appearance.mode;
 }
-static void send_object(cJSON *o) {
-    const cJSON *event=cJSON_GetObjectItemCaseSensitive(o,"event");
-    bool both=cJSON_IsString(event) && !strcmp(event->valuestring,"power.reply");
-    char *s=cJSON_PrintUnformatted(o);
-    cJSON_Delete(o);
-    if (s) vibe_send_json_take(s,both);
-}
+#include "control_reply.inc"
 static void prefs_message(const char *event,const char *id, const char *error) {
     cJSON *o=cJSON_CreateObject();
     cJSON_AddStringToObject(o,"event",event);
@@ -218,6 +213,9 @@ static void receive_json(vibe_msg_t *message) {
     const cJSON *idj=cJSON_GetObjectItemCaseSensitive(o,"id");
     const char *id=cJSON_IsString(idj) && strlen(idj->valuestring)<=64 ? idj->valuestring : "";
     if (!cJSON_IsString(t)) { cJSON_Delete(o); return; }
+    if (update_busy(v_status.update.phase) && strcmp(t->valuestring,"pc.status") && strcmp(t->valuestring,"pc.disconnect")) {
+        cJSON_Delete(o);return;
+    }
     const cJSON *auth=cJSON_GetObjectItemCaseSensitive(o,"token");
     const char *token=cJSON_IsString(auth) ? auth->valuestring : "";
     if (!strcmp(t->valuestring,"pair")) {
@@ -231,11 +229,14 @@ static void receive_json(vibe_msg_t *message) {
             bool saved=added && ((same && !v_legacy_computer) || save_computers(&next));
             if (saved) {
                 if (!same) { vibe_quota_reset(&v_quotas);strcpy(v_status.token,token);vibe_network_commit(client);v_model.connection_from_menu=false; }
-                v_status.connection_request.phase=V_CONNECT_NONE;prefs_reply(id,NULL);
+                if (!same || vibe_connection_approved(token,client,request)) v_status.connection_request.phase=V_CONNECT_NONE;
+                prefs_reply(id,NULL);
             } else prefs_reply(id,added?"设备保存失败，请重试":"请先解除配对，再重新连接");
         }
     } else if (!v_status.token[0] || strcmp(token,v_status.token)) {
         /* Do not expose configuration to unauthenticated LAN traffic. */
+    } else if (!control_begin(o,t->valuestring,id,message->link_generation)) {
+        /* Already replied, or rejected before mutation. */
     } else if (!strncmp(t->valuestring,"computers.",10)) {
         computers_command(o,t->valuestring,id);
     } else if (!strcmp(t->valuestring,"firmware.result")) {
@@ -245,13 +246,18 @@ static void receive_json(vibe_msg_t *message) {
             bool ok=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"ok")) &&
                 text(o,"version",version,sizeof(version)) && text(o,"sha256",sha,sizeof(sha)) &&
                 integer(o,"size",&size,1,0x800000);
-            vibe_update_receive(nonce,ok?version:NULL,sha,size);
+            unsigned relay=0;
+            bool supported=integer(o,"relay",&relay,1,1) && relay==1;
+            bool accepted=vibe_update_receive(nonce,ok?version:NULL,sha,size,supported);
             cJSON *r=cJSON_CreateObject();
+            cJSON_AddBoolToObject(r,"accepted",accepted);
+            cJSON_AddNumberToObject(r,"phase",v_status.update.phase);
             cJSON_AddStringToObject(r,"event","firmware.reply");cJSON_AddStringToObject(r,"id",id);send_object(r);
         }
     } else if (!strcmp(t->valuestring,"pc.unpair")) {
         const cJSON *client=cJSON_GetObjectItemCaseSensitive(o,"client");
-        bool saved=cJSON_IsString(client) && vibe_connect_identity(client->valuestring) && forget_computer(client->valuestring);prefs_reply(id,saved?NULL:"设备保存失败，请重试");
+        bool saved=cJSON_IsString(client) && vibe_connect_identity(client->valuestring) && forget_computer(client->valuestring);
+        response.final=saved;prefs_reply(id,saved?NULL:"设备保存失败，请重试");
         if (saved) vibe_network_release();
     } else if (!strcmp(t->valuestring,"pc.disconnect")) {
         v_status.peer_seen_ms=0;v_status.peer=false;
@@ -293,14 +299,15 @@ static void receive_json(vibe_msg_t *message) {
             }
         }
     } else if (!strcmp(t->valuestring,"quota.cache") || !strcmp(t->valuestring,"quota.clear")) {
+        char request_id[65];strcpy(request_id,id); /* quota.cache consumes the DOM. */
         bool ok;
         if (!strcmp(t->valuestring,"quota.clear")) ok=vibe_quota_clear(&v_quotas,o);
         else {ok=vibe_quota_accept_owned(&v_quotas,o,vibe_now());o=NULL;}
         cJSON *reply=cJSON_CreateObject();cJSON_AddStringToObject(reply,"event","quota.reply");
-        cJSON_AddBoolToObject(reply,"ok",ok);cJSON_AddNumberToObject(reply,"pages",vibe_quota_pages(&v_quotas,vibe_now()));send_object(reply);
+        cJSON_AddStringToObject(reply,"id",request_id);cJSON_AddBoolToObject(reply,"ok",ok);cJSON_AddNumberToObject(reply,"pages",vibe_quota_pages(&v_quotas,vibe_now()));send_object(reply);
     } else if (!strcmp(t->valuestring,"quota.get")) {
         cJSON *reply=cJSON_CreateObject();cJSON_AddStringToObject(reply,"event","quota.reply");
-        cJSON_AddNumberToObject(reply,"pages",vibe_quota_pages(&v_quotas,vibe_now()));send_object(reply);
+        cJSON_AddStringToObject(reply,"id",id);cJSON_AddNumberToObject(reply,"pages",vibe_quota_pages(&v_quotas,vibe_now()));send_object(reply);
     } else if (!strcmp(t->valuestring,"weather.cache")) {
         const cJSON *latitude=cJSON_GetObjectItemCaseSensitive(o,"latitude"),*longitude=cJSON_GetObjectItemCaseSensitive(o,"longitude"),*city=cJSON_GetObjectItemCaseSensitive(o,"city");
         bool location=cJSON_IsNumber(latitude) && cJSON_IsNumber(longitude) && cJSON_IsString(city) &&
@@ -317,8 +324,8 @@ static void receive_json(vibe_msg_t *message) {
     } else if (!strcmp(t->valuestring,"power.get") || !strcmp(t->valuestring,"power.reset")) {
         bool reset=!strcmp(t->valuestring,"power.reset");char request_id[65];strcpy(request_id,id);
         cJSON_Delete(o);o=NULL;
-        char *reply=vibe_power_reply(request_id,reset);
-        if (reply) vibe_send_json_take(reply,true);
+        char *reply=vibe_power_reply(request_id,reset,response.boot,response.owner);
+        control_send(reply,true);
     } else if (!strcmp(t->valuestring,"playback.status")) {
         const cJSON *session=cJSON_GetObjectItemCaseSensitive(o,"session");
         if (cJSON_IsString(session)) vibe_radio_remote_status(session->valuestring,cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o,"failed")));
@@ -509,7 +516,11 @@ void app_main(void) {
             v_model.recording=false;execute(V_STOP_AUDIO);
             memset(held,0,sizeof(held));
         }
-        if (have && msg.type==V_MSG_JSON) { if (vibe_network_generation_matches(msg.link_generation)) receive_json(&msg);vibe_message_release(&msg); }
+        if (have && msg.type==V_MSG_JSON) {
+            if (vibe_network_generation_matches(msg.link_generation)) receive_json(&msg);
+            memset(&response,0,sizeof(response));vibe_message_release(&msg);
+        }
+        control_maintenance(now);
         if (have && msg.type==V_MSG_PROVISION) {
             if (msg.event==1) vibe_model_provision_open(&v_model,now);
             else vibe_model_provision_closed(&v_model,msg.event==2,v_status.peer,now);
@@ -592,7 +603,8 @@ void app_main(void) {
             v_model.screen_on=true;v_model.last_activity_ms=now;
         }
         if (v_status.update.phase==UPDATE_CONFIRM &&
-            (v_model.page!=V_UPDATE || !v_model.screen_on || connection_prompt || v_status.agent_alert.visible || !v_status.wifi))
+            (v_model.page!=V_UPDATE || !v_model.screen_on || connection_prompt || v_status.agent_alert.visible ||
+             (v_status.update.relay?!v_status.peer:!v_status.wifi)))
             v_status.update.phase=UPDATE_AVAILABLE;
         bool update_page=v_model.page==V_UPDATE;
         int bl=v_model.screen_on ? v_model.brightness : 0;

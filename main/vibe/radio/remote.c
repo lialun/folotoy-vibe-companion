@@ -37,10 +37,10 @@ void vibe_radio_remote_status(const char *session,bool failed) {
     xSemaphoreGive(mutex);
 }
 typedef struct { uint64_t session;uint32_t next,last_wifi,last_ble;uint16_t mask; } progress_t;
-static void progress(const progress_t *s) {
+static void progress(const progress_t *s,uint32_t owner) {
     xSemaphoreTake(v_mutex,portMAX_DELAY);int rssi=v_status.wifi?v_status.rssi:-127;xSemaphoreGive(v_mutex);
     char line[224];snprintf(line,sizeof(line),"{\"event\":\"radio.progress\",\"session\":\"%016" PRIx64 "\",\"next\":%" PRIu32 ",\"mask\":%u,\"wifi\":%" PRIu32 ",\"ble\":%" PRIu32 ",\"rssi\":%d}",s->session,s->next,s->mask,s->last_wifi,s->last_ble,rssi);
-    vibe_send_json_both(line);
+    vibe_send_json_owned(line,owner,V_DELIVERY_BOTH);
 }
 vibe_radio_result_t vibe_radio_session(const char *url,bool (*cancel)(void),int16_t *pcm) {
     vibe_media_lease_t lease;
@@ -69,7 +69,7 @@ vibe_radio_result_t vibe_radio_session(const char *url,bool (*cancel)(void),int1
     ESP_LOGI(TAG,"Computer playback start: buffer=%u PCM=%u owner=%lu",(unsigned)(sizeof(*s)+V_RADIO_WINDOW*V_RADIO_BYTES),V_RADIO_SAMPLES*2,(unsigned long)owner);
     while (!failed && !cancel() && vibe_network_generation_matches(owner)) {
         uint64_t now=vibe_now();
-        if (!frames && (!last_open || now-last_open>=1000)) { vibe_send_json_both(request);last_open=now; }
+        if (!frames && (!last_open || now-last_open>=1000)) { vibe_send_json_owned(request,owner,V_DELIVERY_BOTH);last_open=now; }
         uint8_t frame[V_RADIO_BYTES];bool have=false;progress_t ack={0};
         xSemaphoreTake(mutex,portMAX_DELAY);
         failed=remote_failed;
@@ -83,7 +83,7 @@ vibe_radio_result_t vibe_radio_session(const char *url,bool (*cancel)(void),int1
             ESP_LOGI(TAG,"Playback progress: frames=%u next=%lu mask=%u wifi=%lu ble=%lu",frames,(unsigned long)ack.next,ack.mask,(unsigned long)ack.last_wifi,(unsigned long)ack.last_ble);
         }
         if (failed || cancel() || !vibe_network_generation_matches(owner)) break;
-        if (have || now-last_ack>=200) { progress(&ack);last_ack=now; }
+        if (have || now-last_ack>=200) { progress(&ack,owner);last_ack=now; }
         if (have) {
             empty_since=0;
             if (adpcm_decode_block(frame,sizeof(frame),V_RADIO_SAMPLES,pcm,V_RADIO_SAMPLES)!=V_RADIO_SAMPLES) { failed=true;break; }
@@ -107,7 +107,7 @@ vibe_radio_result_t vibe_radio_session(const char *url,bool (*cancel)(void),int1
         if ((!played && now-begin>20000) || (played && now-last_audio>8000)) failed=true;
     }
     xSemaphoreTake(mutex,portMAX_DELAY);stream=NULL;xSemaphoreGive(mutex);
-    char close[96];snprintf(close,sizeof(close),"{\"event\":\"radio.close\",\"session\":\"%s\"}",id);vibe_send_json_both(close);
+    char close[96];snprintf(close,sizeof(close),"{\"event\":\"radio.close\",\"session\":\"%s\"}",id);vibe_send_json_owned(close,owner,V_DELIVERY_BOTH);
     vibe_ble_radio_ingress(false);
     vibe_media_release(lease);free(request);
     radio_coex(ESP_COEX_PREFER_BALANCE);

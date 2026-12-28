@@ -32,7 +32,7 @@ Pair up to four Macs. Switch where you dictate while still receiving task alerts
 
 ![A Codex completion alert from Studio Mac on the AI Passport beside a laptop](assets/brand/v110-real/desk.png)
 
-**Upgrading** — Install the new Mac app first. If System update is missing, use the [USB migration package](https://github.com/lialun/folotoy-vibe-companion/releases/download/v1.1.3/Vibe-USB-migration.zip) to keep settings and pairings. [Migration guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.3/docs/vibe/release.md)
+**Upgrading** — Install the new Mac app first. If System update is missing, use the [USB migration package](https://github.com/lialun/folotoy-vibe-companion/releases/download/v1.1.4/Vibe-USB-migration.zip) to keep settings and pairings. [Migration guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.4/docs/vibe/release.md)
 
 ## First-time setup
 

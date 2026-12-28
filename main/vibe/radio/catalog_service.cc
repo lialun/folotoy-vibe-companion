@@ -73,6 +73,15 @@ extern "C" void vibe_radio_catalog_sync(void) {
 extern "C" void vibe_radio_catalog_request(void) { /* Directory browsing belongs to the Mac. */ }
 extern "C" void vibe_radio_cancel_transfer(void) { vibe_library_abort(&library); }
 extern "C" cJSON *vibe_radio_library_request(const cJSON *request) {
+    /* A previous owner's staged catalogue must never be committed or
+     * continued by the newly selected computer. */
+    static uint32_t transfer_owner;
+    uint32_t current=vibe_network_generation();
+    if (transfer_owner!=current) {
+        vibe_library_abort(&library);
+        library.committed[0]=0;
+        transfer_owner=current;
+    }
     uint32_t revision=library.active?library.active->revision:0;
     char previous[257];std::snprintf(previous,sizeof(previous),"%s",library.active && library.active->count?vibe_station_url(library.active,v_model.radio_index):"");
     uint64_t next_verified=0;
@@ -127,7 +136,7 @@ extern "C" void vibe_radio_played(const char *url) {
     for (unsigned i=0;library.active && i<library.active->count;i++) if (!std::strcmp(url,vibe_station_url(library.active,i)) && !(verified&(UINT64_C(1)<<i))) {
         verified|=UINT64_C(1)<<i;
         cJSON *o=cJSON_CreateObject();cJSON_AddStringToObject(o,"event","radio.verified");cJSON_AddStringToObject(o,"url",url);
-        char *s=cJSON_PrintUnformatted(o);if (s) { vibe_send_json(s);free(s); }cJSON_Delete(o);break;
+        char *s=cJSON_PrintUnformatted(o);if (s) { vibe_send_json_both(s);free(s); }cJSON_Delete(o);break;
     }
     xSemaphoreGive(v_mutex);
 }

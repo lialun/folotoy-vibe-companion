@@ -53,7 +53,7 @@ static void submit(const char *json,uint32_t owner) {
     }
     now+=50;++submissions; /* A pressured control send uses its entire budget. */
 }
-static void send_json_both(const char *json,uint32_t owner) {submit(json,owner);}
+static void send_json_both(const char *json,uint32_t owner,bool critical) {assert(critical==(strstr(json,"eid")!=NULL));submit(json,owner);}
 static int send_packet(unsigned type,const void *json,size_t n,uint32_t owner) {
     assert(type==2 && n==strlen(json));submit(json,owner);return 0;
 }
@@ -118,7 +118,7 @@ fixture=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-typedef struct {bool paired,busy,wifi,standby;char device[13],ip[16];uint32_t revision,owner;} link_snapshot_t;
+typedef struct {bool paired,busy,wifi,standby;char device[18],ip[16],firmware[12];uint32_t revision,owner;} link_snapshot_t;
 static uint32_t boot_nonce=UINT32_MAX;
 static unsigned publications;
 static void vibe_ble_publish_metadata(const char *text,size_t n) {
@@ -129,7 +129,7 @@ static void vibe_ble_publish_metadata(const char *text,size_t n) {
 #endif
 #define strlcpy(dst,src,n) snprintf(dst,n,"%s",src)
 static uint64_t vibe_now(void){return UINT64_MAX;}
-static link_snapshot_t link_snapshot(void){return (link_snapshot_t){.device="aabbccddeeff",.ip="255.255.255.255",.wifi=true,.standby=true,.revision=UINT32_MAX,.owner=UINT32_MAX};}
+static link_snapshot_t link_snapshot(void){return (link_snapshot_t){.device="aa:bb:cc:dd:ee:ff",.firmware="123.456.789",.ip="255.255.255.255",.wifi=true,.standby=true,.revision=UINT32_MAX,.owner=UINT32_MAX};}
 '''
 with tempfile.TemporaryDirectory(prefix='vibe-discovery-') as directory:
  p=Path(directory)
@@ -139,7 +139,9 @@ int main(void) {{char text[{limit}];
  assert(strstr(text,"agentMulti") && strstr(text,"computers"));
  assert(strstr(text,"standby\\":0"));
  n=vibe_discovery_json(text,sizeof(text)-1,true,true,true);assert(n>0 && strstr(text,"standby\\":1"));
+ assert(strstr(text,"dualControl") && strstr(text,"otaRelay") && strstr(text,"firmwareVersion") && strstr(text,"123.456.789"));
  n=vibe_discovery_json(text,sizeof(text),false,false,false);assert(n>0 && n<=512);
+ assert(!strstr(text,"dualControl") && !strstr(text,"firmwareVersion"));
  assert(vibe_discovery_json(text,16,false,true,false)==0);
  link_snapshot_t state=link_snapshot();
  for(unsigned i=0;i<3600;i++)publish_metadata_if_changed(state);
@@ -171,7 +173,7 @@ fixture=r'''
 #include <unistd.h>
 enum {VIBE_PORTAL_DATA_READY=1};
 static int udp,idle_fd,ble_rx_queue=1,tx_queue=2,net_commands=3,queued,inject,checks;
-static atomic_bool idle_waiting;
+static atomic_bool idle_waiting,ble_reconcile;
 static bool signal_idle_receiver(void);
 static int uxQueueMessagesWaiting(int queue) {
     assert(queue>=1 && queue<=3 && atomic_load(&idle_waiting));
@@ -192,6 +194,7 @@ int main(void) {
     assert(pipe(counter)==0 && pipe(data)==0);
     idle_fd=counter[0];counter_out=counter[1];udp=data[0];
     assert(!signal_idle_receiver());
+    ble_reconcile=true;assert(idle_receive_wait(1000)==0 && !checks);ble_reconcile=false;
     queued=1;assert(idle_receive_wait(1000)==0 && !atomic_load(&idle_waiting));
     queued=0;inject=1;assert(idle_receive_wait(1000)==0 && !atomic_load(&idle_waiting));
     assert(checks==2 && !inject);
@@ -318,3 +321,78 @@ with tempfile.TemporaryDirectory(prefix='vibe-power-') as directory:
                         '-I'+str(ROOT/'main/vibe'),f'-DCONFIG_ESP_COEX_POWER_MANAGEMENT={enabled}',
                         str(p/'power.c'),'-o',str(p/'test')],check=True)
         subprocess.run([str(p/'test')],check=True)
+
+# Exercise the sender itself, including reused connection handles and the
+# distinction between local submission success and an application receipt.
+routes=source[source.index('static bool ble_endpoint_current('):source.index('unsigned vibe_voice_links(')]
+routes+=source[source.index('static void send_to_attachments('):source.index('void vibe_network_radio_activity(')]
+fixture=r'''
+#include "peer.h"
+#include <assert.h>
+#include <arpa/inet.h>
+#include <stdio.h>
+#include <string.h>
+#define VIBE_JSON_MAX 1536
+#define ESP_LOGI(...) ((void)0)
+#define portMAX_DELAY 0
+static int udp=1,peer_mutex=1;
+static unsigned owner_timeout=15000,owner_generation=7,ble_generation=19;
+static uint64_t now=1000,wifi_seen=800,ble_seen=900,last_sent_ms;
+static bool release_after_send,prefer_ble,ble_owner=true,voice_streaming,locked;
+static bool fail_wifi,fail_ble;
+static uint8_t net_packet[VIBE_JSON_MAX+2];
+static struct sockaddr_in peer,ble_peer;
+static char sent[16];
+static unsigned order;
+static uint64_t vibe_now(void){return now;}
+static void xSemaphoreTake(int lock,int wait){assert(!locked && lock==1 && !wait);locked=true;}
+static void xSemaphoreGive(int lock){assert(locked && lock==1);locked=false;}
+static bool vibe_ble_generation_matches(uint16_t handle,uint32_t generation){
+    assert(!locked && handle==8);return generation==ble_generation;
+}
+static int capture_udp(int fd,const uint8_t *packet,size_t length,int flags,struct sockaddr *to,size_t bytes) {
+    assert(!locked && fd==1 && flags==MSG_DONTWAIT && bytes==sizeof(peer) && !memcmp(to,&peer,bytes));
+    assert(length==3 && !memcmp(packet,"\x02{}",3));sent[order++]='w';return fail_wifi?-1:(int)length;
+}
+#define sendto capture_udp
+static int vibe_ble_send_to(uint16_t handle,unsigned type,const void *data,size_t length) {
+    assert(!locked && handle==8 && type==2 && length==2 && !memcmp(data,"{}",2));
+    sent[order++]='b';return fail_ble?-1:0;
+}
+static int vibe_ble_try_control(uint16_t handle,const void *data,size_t length) {
+    int result=vibe_ble_send_to(handle,2,data,length);sent[order-1]='t';return result;
+}
+static void check(const char *expected){
+    assert(!locked && order==strlen(expected) && !memcmp(sent,expected,order));order=0;
+}
+'''
+main=r'''
+int main(void) {
+    peer.sin_addr.s_addr=htonl(0xc0a80102);peer.sin_port=htons(41000);
+    ble_peer.sin_addr.s_addr=htonl(19);ble_peer.sin_port=htons(9);
+    assert(send_packet(2,"{}",2,7)==0 && last_sent_ms==now);check("w");
+    fail_wifi=true;assert(send_packet(2,"{}",2,7)==0);check("wb");
+    fail_wifi=false;prefer_ble=true;fail_ble=true;assert(send_packet(2,"{}",2,7)==0);check("bw");
+    fail_wifi=true;assert(send_packet(2,"{}",2,7)<0);check("bw");
+    fail_wifi=fail_ble=false;
+    send_json_both("{}",7,false);check("wb");
+    voice_streaming=true;send_json_both("{}",7,false);check("wt");
+    send_json_both("{}",7,true);check("wb");
+    voice_streaming=false;send_json_both("{}",6,false);check("");
+    release_after_send=true;send_json_both("{}",7,true);check("");release_after_send=false;
+    now=18000;ble_seen=now;send_json_both("{}",7,false);check("b");
+    /* A current BLE client cannot keep an old DHCP route authorized. */
+    now+=20000;wifi_seen=now;send_json_both("{}",7,false);check("w");
+    ble_seen=now;ble_generation++;send_json_both("{}",7,false);check("w");
+    assert(send_packet(2,"{}",2,7)==0);check("w");
+    ble_peer.sin_addr.s_addr=htonl(ble_generation);send_json_both("{}",7,false);check("wb");
+    udp=-1;prefer_ble=false;assert(send_packet(2,"{}",2,7)==0);check("b");
+    puts("Production routes: LAN/BLE fallback, mirrored receipts, voice priority, expiry and reused handle PASS");
+}
+'''
+with tempfile.TemporaryDirectory(prefix='vibe-routes-') as directory:
+    p=Path(directory)
+    (p/'routes.c').write_text(fixture+routes+main)
+    subprocess.run([os.getenv('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',
+                    '-I'+str(ROOT/'main/vibe'),str(p/'routes.c'),'-o',str(p/'test')],check=True)
+    subprocess.run([str(p/'test')],check=True)

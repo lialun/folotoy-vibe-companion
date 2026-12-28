@@ -32,7 +32,7 @@
 
 ![桌边的 AI Passport 显示来自 Studio Mac 的 Codex 任务完成提醒](assets/brand/v110-real/desk.png)
 
-**老用户请先更新 Mac 客户端。** 设备没有“系统更新”入口时，请按[USB 分段迁移指南](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.3/docs/vibe/release.zh_CN.md)升级，避免完整刷机清除配置和配对。
+**老用户请先更新 Mac 客户端。** 设备没有“系统更新”入口时，请按[USB 分段迁移指南](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.4/docs/vibe/release.zh_CN.md)升级，避免完整刷机清除配置和配对。
 
 ## 第一次使用
 

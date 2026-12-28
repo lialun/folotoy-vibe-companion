@@ -1,4 +1,5 @@
 #include "peer.h"
+#include "update.h"
 #include "radio/stream.h"
 #include "connection_request.h"
 #include "trusted_computers.h"
@@ -18,6 +19,8 @@
 static int v_mutex=1,peer_mutex=2,v_queue=1,udp=1;
 static struct sockaddr_in peer,ble_peer,commit_peer;
 static bool ble_owner,commit_ble,prefer_ble;
+static unsigned owner_timeout=15000;
+static bool attachment_live(uint64_t now,uint64_t seen) {return seen && now-seen<owner_timeout;}
 static uint64_t owner_seen,wifi_seen,ble_seen,now_ms=10000;
 static uint32_t owner_generation=1;
 static uint32_t release_generation;
@@ -46,7 +49,7 @@ static bool hello_authorized,hello_checked,hello_trusted;
 static vibe_trusted_computers_t v_computers;
 static bool v_legacy_computer;
 static vibe_quota_store_t v_quotas;
-static struct { bool ble_peer,provisioning,voice_feedback,peer,audio_ready,hotkey_ready,radio_pcm,voice_v2,voice_repair,voice_handshake,voice_interleave,audio_busy,computer_switch,switching;uint64_t switch_feedback_until;char notice[96];unsigned heartbeat_ms;uint64_t peer_seen_ms;char token[65];vibe_connection_request_t connection_request; vibe_agent_alert_t agent_alert; } v_status;
+static struct { vibe_update_view_t update;bool ble_peer,provisioning,voice_feedback,peer,audio_ready,hotkey_ready,radio_pcm,voice_v2,voice_repair,voice_handshake,voice_interleave,audio_busy,computer_switch,switching;uint64_t switch_feedback_until;char notice[96];unsigned heartbeat_ms;uint64_t peer_seen_ms;char token[65];vibe_connection_request_t connection_request; vibe_agent_alert_t agent_alert; } v_status;
 static struct { bool recording,radio_active,screen_on;uint64_t last_activity_ms; } v_model;
 static bool standby_test,fail_hello,fail_post,fail_ping;
 static uint32_t revision;
@@ -106,6 +109,15 @@ static void vibe_send_json_owned(const char *json,uint32_t owner,int delivery) {
     (void)owner;(void)delivery;snprintf(switch_event_json,sizeof(switch_event_json),"%s",json);
 }
 static void connection_changed(void) {++connection_changes;}
+static unsigned relay_count,final_acks;
+static char *release_reply;
+static bool ble_endpoint_current(const struct sockaddr_in *from) {return from->sin_port!=0;}
+static void vibe_update_chunk(const uint8_t *packet,size_t n,uint32_t generation) {
+    assert(!locks[1] && !locks[2] && generation==owner_generation && packet[0]==8 && (n==1037 || n==14));++relay_count;
+}
+static void send_to_attachments(const char *json,struct sockaddr_in wifi,struct sockaddr_in ble,bool has_ble,bool critical) {
+    assert(!locks[1] && !locks[2] && !strcmp(json,"ACK") && critical && wifi.sin_port && has_ble && ble.sin_port);++final_acks;
+}
 #define sendto capture_send
 #include "link_owner.inc"
 static int vibe_ble_try_control(uint16_t h,const void *p,size_t n){return vibe_ble_send_to(h,2,p,n);}
@@ -158,6 +170,7 @@ static void test_quick_switch(void) {
         assert(strstr(switch_event_json,"connection.yield"));
         uint64_t until=computer_switch.until;
         receive(2,request,b,b_ble);assert(computer_switch.active && computer_switch.until==until && strstr(reply,"preparing"));
+        if (cycle%4==3) receive(2,request,intruder,!b_ble);
         snprintf(yield,sizeof(yield),"{\"type\":\"connection.yield\",\"device\":\"aabbccddeeff\",\"client\":\"%s\",\"token\":\"%s\",\"request\":\"%s\",\"owner\":%u,\"boot\":1234,\"ready\":true}",a_id,a_token,r_id,original);
         receive(2,yield,intruder,a_ble);assert(owner_generation==original && computer_switch.active);
         if (cycle%4==0) {
@@ -169,6 +182,7 @@ static void test_quick_switch(void) {
         } else {
             receive(2,yield,a,a_ble);assert(!computer_switch.active && !v_status.switching && owner_generation==original+1 && !strcmp(owner_client,b_id));
             assert(v_model.screen_on && v_model.last_activity_ms==now_ms && v_status.switch_feedback_until>now_ms);
+            assert(ble_owner && peer.sin_port==intruder.sin_port && ble_peer.sin_port==b.sin_port);
             v_model.screen_on=false;wake_count=connection_changes;
             receive(2,yield,a,a_ble);assert(owner_generation==original+1);
             receive(2,request,b,b_ble);assert(owner_generation==original+1 && strstr(reply,"switched"));
@@ -294,7 +308,69 @@ static void test_standby_status(void) {
     reset(false);now_ms=10000;
     puts("Standby: 1800 dual-link rounds in either order, 1800 controller posts, 2400 hellos, 1200 pings, fallback PASS");
 }
+static void test_dual_owner(void) {
+    reset(true);
+    struct sockaddr_in a=endpoint(0xc0a80102,51001),b=endpoint(0xc0a80103,51002),ble=endpoint(8,1);
+    const char *client="11111111-1111-1111-1111-111111111111",*id="ABCDEF01-2222-2222-2222-222222222222";
+    char auth[400],control[512];
+    snprintf(auth,sizeof(auth),"{\"role\":\"pc\",\"type\":\"pc.status\",\"client\":\"%s\",\"device\":\"aabbccddeeff\",\"token\":\"%s\"}",client,v_status.token);
+    receive(3,auth,a,false);receive(3,auth,ble,true);
+    unsigned original=post_count;
+    for (unsigned i=0;i<5;i++) {
+        snprintf(control,sizeof(control),"{\"type\":\"config.set\",\"client\":\"%s\",\"id\":\"%s\",\"device\":\"aabbccddeeff\",\"token\":\"%s\",\"ctrlBoot\":%u,\"ctrlOwner\":%u,\"dualControl\":%u}",
+            client,i==2?"bad":id,v_status.token,i==0?1:boot_nonce,owner_generation+(i==1),i==3?2:1);
+        receive(2,control,a,false);
+        assert(post_count==original+(i==4) && peer.sin_port==a.sin_port);
+    }
+    receive(2,control,b,false);assert(post_count==original+1 && peer.sin_port==a.sin_port);
+    receive(2,control,ble,true);assert(post_count==original+2 && posted_generation==owner_generation);
+    uint8_t relay[1037]={8};
+    process_packet(relay,sizeof(relay),&a,false);assert(!relay_count);
+    v_status.update.phase=UPDATE_INSTALLING;
+    unsigned before_discovery=hello_count;
+    uint32_t before_owner=owner_generation;
+    receive(3,"{\"v\":2,\"role\":\"pc\",\"port\":33333}",b,false);
+    assert(hello_count==before_discovery+1 && !hello_authorized && !hello_checked && !hello_trusted);
+    assert(peer.sin_port==a.sin_port && owner_generation==before_owner && post_count==original+2);
+    receive(2,control,a,false);assert(post_count==original+2);
+    process_packet(relay,sizeof(relay),&b,false);
+    process_packet(relay,sizeof(relay)-1,&a,false);
+    struct sockaddr_in reused=endpoint(9,1);process_packet(relay,sizeof(relay),&reused,true);
+    assert(!relay_count);
+    process_packet(relay,sizeof(relay),&a,false);process_packet(relay,14,&ble,true);
+    assert(relay_count==2);
+    uint64_t stamp=now_ms;now_ms+=120000;process_packet(relay,sizeof(relay),&a,false);
+    receive(3,auth,b,false);assert(post_count==original+2 && peer.sin_port==a.sin_port);
+    now_ms=stamp;
+    // Losing the final carrier clears owner_seen. Only the same trusted
+    // computer can reattach to a confirmed relay, even from a new endpoint.
+    v_status.update.relay=true;
+    memset(&peer,0,sizeof(peer));memset(&ble_peer,0,sizeof(ble_peer));
+    wifi_seen=ble_seen=owner_seen=0;ble_owner=false;
+    const char *second="55555555-5555-5555-5555-555555555555";
+    const char *secret="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    assert(vibe_trusted_put(&v_computers,second,secret));
+    char alternate[400];
+    snprintf(alternate,sizeof(alternate),"{\"role\":\"pc\",\"type\":\"pc.status\",\"client\":\"%s\",\"device\":\"aabbccddeeff\",\"token\":\"%s\"}",second,secret);
+    receive(3,alternate,b,false);assert(!hello_authorized && !owner_seen);
+    process_packet(relay,sizeof(relay),&b,false);assert(relay_count==2);
+    receive(3,auth,b,false);
+    assert(hello_authorized && owner_seen && owner_generation==before_owner && peer.sin_port==b.sin_port);
+    process_packet(relay,sizeof(relay),&b,false);assert(relay_count==3);
+    memset(&peer,0,sizeof(peer));owner_seen=wifi_seen=0;
+    receive(3,auth,ble,true);
+    assert(hello_authorized && ble_owner && owner_generation==before_owner);
+    process_packet(relay,sizeof(relay),&ble,true);assert(relay_count==4);
+    receive(3,auth,a,false);
+    release_after_send=true;
+    process_packet(relay,14,&ble,true);assert(relay_count==4);
+    release_generation=owner_generation;
+    release_reply=malloc(4);strcpy(release_reply,"ACK");finish_release();
+    assert(!release_reply && final_acks==1 && !owner_client[0] && !ble_owner);
+    v_status.update.phase=UPDATE_WAIT;
+}
 int main(void) {
+    test_dual_owner();
     test_standby_status();
     test_notification_observers();
     struct sockaddr_in a=endpoint(0xc0a80102,51001),b=endpoint(0xc0a80103,51002),ble=endpoint(0x7f000001,1);

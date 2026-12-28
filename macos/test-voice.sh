@@ -51,6 +51,11 @@ xcrun swiftc -swift-version 5 -Onone -parse-as-library \
     "${root}/tests/macos/firmware/Checks.swift" -o "${output}/firmware-tests"
 "${output}/firmware-tests"
 
+xcrun swiftc -swift-version 5 -Onone -parse-as-library -D FIRMWARE_RELAY_TESTS \
+    "${root}/macos/app/AppMetadata.swift" "${root}/macos/app/FirmwareUpdate.swift" \
+    "${root}"/macos/app/FirmwareRelay*.swift -o "${output}/relay-tests"
+"${output}/relay-tests"
+
 xcrun swiftc -swift-version 5 -Onone \
     "${root}/macos/app/DesktopUpdatePolicy.swift" \
     "${root}/tests/macos/desktop/main.swift" -o "${output}/desktop-tests"

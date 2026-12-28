@@ -28,7 +28,8 @@ final class Engine {
             run.send={ [weak self] body in
                 guard let self,self.authenticated else{return false}
                 var command=body;command["token"]=self.token
-                return self.sendOnAvailableLinks(command)
+                guard let packet=self.encode(command,type:2) else{return false}
+                return self.submit(packet,over:self.ownerLinks,delivery:.mirror)
             }
         }
     }
@@ -50,6 +51,11 @@ final class Engine {
     private var bluetooth:BluetoothLink?
     private var transport=ConnectionTransport.wifi
     private var transportPolicy=TransportPolicy()
+    private var dualControl:DualControl?
+    // Discovery is mutable and public. Pin owner traffic to the individual
+    // attachments which actually received an authorized device hello.
+    private var authorizedWiFi:sockaddr_in?
+    private var trustedWiFi:sockaddr_in?,trustedBLE=false
     private var voiceEventScope=""
     private var audioAvailable=false,audioProbeBusy=false,audioProbeGeneration=0
     private var lastAudioProbe=Date.distantPast,lastAudioUI:TimeInterval=0
@@ -86,11 +92,18 @@ final class Engine {
             active || inputCommands.pendingCount != 0 || pairing || !connectionRequest.isEmpty ||
             powerSuspended || computerSwitch.requesting || computerSwitch.yielding ||
             radioPlayback != nil || radioDelivery != nil || radioTransfer != nil ||
-            !pending.isEmpty || firmwareJob != nil || firmwareResult != nil ||
+            !pending.isEmpty || firmwareJob != nil || firmwareResult != nil || firmwareRelay.active ||
             ProcessInfo.processInfo.systemUptime < desktopRestartAfter
         }
     }
     private var firmware = FirmwareSchedule()
+    private var relayVersion:String?
+    private var relayOffered=false
+    private lazy var firmwareRelay:FirmwareRelay={
+        let relay=FirmwareRelay(queue:work)
+        relay.onEnd={ [weak self] in self?.bluetooth?.discardFirmware() }
+        return relay
+    }()
     private var firmwareJob: Task<Void,Never>?
     private var firmwareResult: (body:[String:Any], attempts:Int, deadline:Date)?
     private var nextWeather=Date.distantPast
@@ -100,6 +113,7 @@ final class Engine {
     private var quotaCapable=false,quotaSamples:[AgentID:AgentQuotaSample]=[:],quotaSent:[AgentID:(String,Date)]=[:]
     private var quotaProgress:[AgentID:(sample:String,next:Int)]=[:]
     private var quotaDispatchAt=Date.distantPast
+    private var quotaClears:[AgentID:[String:Any]]=[:]
     var onQuotaReconnect:(()->Void)?
     private var quotaAcceptanceReply:(([String:Any])->Void)?
     private var deviceStandby=false,lastReadiness=""
@@ -163,19 +177,20 @@ final class Engine {
         }
         ble.onReady={ [weak self] in
             guard let self=self,!self.powerSuspended,!self.paused else { return }
+            self.bleLastSeen = .distantPast;self.trustedBLE=false
             if self.peer==nil { self.peer=Self.bleEndpoint }
             if !self.token.isEmpty { self.beacon(broadcast:false) }
             self.sendConnectionRequest();self.lastBeacon=Date();self.publish()
         }
         ble.onDisconnected={ [weak self] message in
             guard let self=self,!self.powerSuspended else { return }
-            self.bleLastSeen = .distantPast;self.updateTransport()
+            self.trustedBLE=false;self.bleLastSeen = .distantPast;self.updateTransport()
             self.voiceLog.info("BLE reconnect: \(message,privacy:.public)")
             self.publish()
         }
         ble.onAuthenticationFailed={ [weak self] message in
             guard let self=self,!self.powerSuspended else { return }
-            self.bleLastSeen = .distantPast
+            self.trustedBLE=false;self.bleLastSeen = .distantPast;self.updateTransport()
             self.voiceLog.info("BLE authentication: \(message,privacy:.public)")
             self.publish()
         }
@@ -270,7 +285,7 @@ final class Engine {
         publish()
     }
     func selectDevice(_ id:String,via preference:ConnectionTransport?=nil) { work.async {
-        self.selectDeviceNow(id)
+        self.selectDeviceNow(id,preference:preference)
     } }
     private func setBluetoothPairingRepair(_ id:String,required:Bool) {
         guard id==device else { return };state.bluetoothPairingRepairRequired=required;publish()
@@ -292,17 +307,17 @@ final class Engine {
         guard let found=self.discovery.devices[self.device],found.hasWiFi || found.hasBLE else {self.switchNotice("设备未上线，暂时无法切换");return}
         self.selectDeviceNow(self.device,reportSwitchResult:true)
     }}
-    private func selectDeviceNow(_ id:String,reportSwitchResult:Bool=false) {
+    private func selectDeviceNow(_ id:String,reportSwitchResult:Bool=false,preference:ConnectionTransport?=nil) {
         guard running,!powerSuspended,let found=discovery.devices[id],found.hasWiFi || found.hasBLE else { return }
         switchResultUntil=reportSwitchResult ? ProcessInfo.processInfo.systemUptime+15:0
         computerSwitch.reset();fastSwitchUntil=0;ownerBoot=0;ownerEpoch=0
         cancelConnectionRequest()
-        if authenticated { send(["type":"pc.disconnect","token":token]) }
+        if authenticated { sendDisconnect() }
         bluetooth?.disconnect();disconnect("已切换设备");
         if device != id {computers=[];computerRevision="";DispatchQueue.main.async{self.onComputers?([],"","")}}
         device=id;token=PairingStore.load(id) ?? ""
-        transport=found.hasWiFi ? .wifi : .bluetooth
-        state.powerSnapshot=nil;state.bluetoothPairingRepairRequired=false;state.bluetoothStatus="";candidateToken="";waitingForOwner=false;peer=found.hasWiFi ? found.endpoint : Self.bleEndpoint
+        transport=found.hasWiFi && !(found.hasBLE && preference == .bluetooth) ? .wifi : .bluetooth
+        state.powerSnapshot=nil;state.bluetoothPairingRepairRequired=false;state.bluetoothStatus="";candidateToken="";waitingForOwner=false;peer=transport == .wifi ? found.endpoint : Self.bleEndpoint
         paused=false;connectionMessage="";connectIntent=true
         state.connectionNotice="";noticeUntil=0
         if !token.isEmpty {fastSwitchUntil=ProcessInfo.processInfo.systemUptime+8}
@@ -316,6 +331,7 @@ final class Engine {
     } }
     private func cancelConnectionRequest() {
         if !connectionRequest.isEmpty { sendOnAvailableLinks(connectionBody(type:"connection.cancel")) }
+        pending=pending.filter{$0.value.kind != "pair"}
         connectionRequest="";requestDelivered=false;pairing=false;candidateToken="";connectIntent=false
     }
     private func beginConnectionRequest(retainCredential:Bool=false) {
@@ -338,23 +354,52 @@ final class Engine {
         guard let change=transportPolicy.select(current:transport,wifi:wifiLastSeen,ble:bleLastSeen,now:Date(),
                                                voiceStarted:active && !voice.isDraining && voice.usesLegacy ? voice.startedDate:nil,audio:voice.lastAudioDate,severeLoss:severe) else {return}
         transport=change.transport
-        peer=transport == .wifi ? discovery.devices[device]?.endpoint:Self.bleEndpoint
+        peer=transport == .wifi ? authorizedWiFi:Self.bleEndpoint
         if transport != previous && authenticated && !paused && !token.isEmpty {
             voiceLog.info("Transport changed from=\(previous.rawValue,privacy:.public) to=\(self.transport.rawValue,privacy:.public) reason=\(change.reason,privacy:.public) recording=\(self.active) loss_pct=\(self.voice.legacyLoss.percent)")
             beacon(broadcast:false);lastBeacon=Date()
         }
         voice.resetLegacyLoss()
     }
-    @discardableResult private func sendOnAvailableLinks(_ body:[String:Any],type:UInt8=2,voice:Bool=false)->Bool {
-        var sent=false
-        if let found=discovery.devices[device],found.hasWiFi { if send(body,type:type,to:found.endpoint){sent=true} }
-        if bluetooth?.isActive==true { if send(body,type:type,viaBLE:true,voice:voice){sent=true} }
-        return sent
+    private var discoveredLinks:ControlLinks {
+        // Do not redirect a live unicast heartbeat when a public discovery
+        // reply for this ID arrives from a different address.
+        let pinned=Date().timeIntervalSince(wifiLastSeen)<ConnectionTiming.linkFresh ? authorizedWiFi:nil
+        let endpoint=pinned ?? discovery.devices[device].flatMap{$0.hasWiFi ? $0.endpoint:nil}
+        return ControlLinks(wifi:socketFD>=0 ? endpoint:nil,bluetooth:bluetooth?.isActive==true)
     }
-    func disconnectDevice() { paused=true;work.async {
+    private var ownerLinks:ControlLinks {
+        let now=Date()
+        return ControlLinks(wifi:authenticated && socketFD>=0 && now.timeIntervalSince(wifiLastSeen)<ConnectionTiming.linkFresh ? authorizedWiFi:nil,
+                            bluetooth:authenticated && bluetooth?.isActive==true && now.timeIntervalSince(bleLastSeen)<ConnectionTiming.linkFresh)
+    }
+    private var notificationLinks:ControlLinks {
+        let found=discovery.devices[device]
+        return ControlLinks(wifi:socketFD>=0 && found?.hasWiFi==true ? trustedWiFi:nil,
+                            bluetooth:trustedBLE && bluetooth?.isActive==true)
+    }
+    @discardableResult private func submit(_ packet:Data,over links:ControlLinks,delivery:ControlLinks.Delivery,voice:Bool=false)->Bool {
+        guard !powerSuspended || tearingDown else {return false}
+        return links.submit(delivery,lan:{LANSocket.send(packet,from:socketFD,to:$0)},ble:{bluetooth?.send(packet,voice:voice)==true})
+    }
+    @discardableResult private func sendOnAvailableLinks(_ body:[String:Any],type:UInt8=2,voice:Bool=false)->Bool {
+        guard let packet=encode(body,type:type) else{return false}
+        return submit(packet,over:voice ? ownerLinks:discoveredLinks,delivery:.mirror,voice:voice)
+    }
+    @discardableResult private func sendControl(_ body:[String:Any],attempt:Int=0)->Bool {
+        guard let packet=encode(body,type:2) else{return false}
+        let links=body["type"] as? String=="pair" ? discoveredLinks:ownerLinks
+        let delivery=ControlLinks.delivery(body,primary:transport,attempt:attempt)
+        return submit(packet,over:links,delivery:delivery)
+    }
+    private func sendDisconnect() {
+        var body:[String:Any]=["type":"pc.disconnect","token":token,"id":UUID().uuidString]
+        dualControl?.bind(&body);sendControl(body)
+    }
+    func disconnectDevice() { paused=true;work.async { [self] in
         self.switchResultUntil=0
         self.computerSwitch.reset();self.fastSwitchUntil=0
-        if self.authenticated { self.send(["type":"pc.disconnect","token":self.token,"device":self.device,"client":self.clientID]) }
+        if self.authenticated { self.sendDisconnect() }
         self.cancelConnectionRequest();self.paused=true;self.disconnect("已断开");self.connectionMessage="已断开";self.publish()
         if self.bluetooth?.isActive==true { self.bluetooth?.disconnect(after:0.5) { [weak self] in self?.paused==true } }
     } }
@@ -362,15 +407,6 @@ final class Engine {
         self.computerSwitch.reset();self.fastSwitchUntil=0
         guard self.authenticated else { return };self.request("pc.unpair",extra:[:])
     } }
-    @discardableResult private func send(_ body:[String:Any],type:UInt8=2,to target:sockaddr_in?=nil,viaBLE:Bool=false,voice:Bool=false)->Bool {
-        guard !powerSuspended || tearingDown else {return false}
-        guard let packet=encode(body,type:type) else {return false}
-        if viaBLE || (transport == .bluetooth && target==nil) {
-            return bluetooth?.send(packet,voice:voice)==true
-        }
-        guard socketFD>=0 else { return false }
-        return LANSocket.send(packet,from:socketFD,to:target ?? peer ?? sockaddr_in())
-    }
     private func encode(_ body:[String:Any],type:UInt8)->Data? {
         var payload=body
         if payload["device"]==nil && type != 3 { payload["device"]=device }
@@ -387,8 +423,8 @@ final class Engine {
         guard let packet=encode(command,type:2) else {
             completion(.notSubmitted,ProcessInfo.processInfo.systemUptime);return
         }
-        let endpoint=discovery.devices[device].flatMap{$0.hasWiFi && socketFD>=0 ? $0.endpoint:nil}
-        let ble=bluetooth?.isActive==true ? bluetooth:nil
+        let links=ownerLinks,endpoint=links.wifi
+        let ble=links.bluetooth ? bluetooth:nil
         guard endpoint != nil || ble != nil else {
             completion(.notSubmitted,ProcessInfo.processInfo.systemUptime);return
         }
@@ -431,29 +467,42 @@ final class Engine {
         if broadcast {
             guard lanEnabled else { return }
             var sent=false
-            for dest in destinations() { if send(body,type:3,to:dest) { sent=true } }
+            guard let packet=encode(body,type:3) else{return}
+            for dest in destinations() { if LANSocket.send(packet,from:socketFD,to:dest) {sent=true} }
             if !sent && transport == .wifi { voiceLog.info("LAN beacon unavailable; discovery continues") }
         } else if !paused { body["device"]=device;body["client"]=clientID;body["primaryTransport"]=transport.rawValue;body.merge(VoiceCapabilities.advertised){_,new in new};body["radioPCM"]=1;body["radioFormats"]=RadioFormat.supportedMask;sendOnAvailableLinks(body,type:3) }
-    }
-    private func sendStatus() {
-        guard !computerSwitch.yielding else{return}
-        if !token.isEmpty { send(VoiceCapabilities.advertised.merging(["computerSwitch":true,"type":"pc.status","token":token,"radioPCM":1,"radioFormats":RadioFormat.supportedMask,"audioReady":audioAvailable,"hotkeyReady":self.inputPermitted,"epoch":Int(Date().timeIntervalSince1970),"tz":TimeZone.current.secondsFromGMT()/60,"idleHeartbeat":LANSocket.negotiatedHeartbeatSeconds]){_,new in new}) }
     }
     func updateAgentQuotas(_ samples:[AgentQuotaSample]) { work.async {
         let next=Dictionary(uniqueKeysWithValues:samples.map{($0.agent,$0)})
         if self.authenticated,self.quotaCapable {
             for (agent,old) in self.quotaSamples where next[agent]==nil {
-                self.send(["type":"quota.clear","token":self.token,"agent":agent.rawValue,"owner":old.owner,"sample":old.id])
+                self.quotaClears[agent]=["agent":agent.rawValue,"owner":old.owner,"sample":old.id]
+                self.quotaSent[agent]=nil
             }
+        }
+        self.quotaClears=self.quotaClears.filter{next[$0.key]==nil}
+        self.pending=self.pending.filter { _,entry in
+            guard entry.kind.hasPrefix("quota."),let raw=entry.body["agent"] as? String,let agent=AgentID(rawValue:raw) else{return true}
+            if entry.kind=="quota.clear" {return next[agent]==nil}
+            return next[agent]?.id==entry.body["sample"] as? String
         }
         self.quotaProgress=self.quotaProgress.filter { next[$0.key]?.id==$0.value.sample }
         self.quotaSamples=next;self.flushQuotas()
     } }
     private func flushQuotas() {
-        guard !powerSuspended,authenticated,quotaCapable,!paused,!active,pending.isEmpty,radioTransfer==nil,
+        guard !powerSuspended,authenticated,quotaCapable,!paused,!active,!firmwareRelay.active,pending.isEmpty,radioTransfer==nil,
               Date().timeIntervalSince(lastSeen)<peerTimeout else{return}
         let now=Date()
-        guard now>=quotaDispatchAt,transport != .bluetooth || bluetooth?.queuedWrites==0 else{return}
+        guard now>=quotaDispatchAt,transport != .bluetooth || (bluetooth?.queuedWrites ?? 0)==0 || ownerLinks.wifi != nil else{return}
+        if let (agent,clear)=quotaClears.first {
+            if dualControl != nil {request("quota.clear",extra:clear)}
+            else {
+                var body=clear;body["type"]="quota.clear";body["token"]=token
+                guard sendControl(body) else{return}
+            }
+            quotaClears[agent]=nil;quotaDispatchAt=now.addingTimeInterval(0.25)
+            return
+        }
         for (agent,sample) in quotaSamples {
             if let sent=quotaSent[agent],sent.0==sample.id,now.timeIntervalSince(sent.1)<30 {continue}
             let packets=sample.wirePackets(at:now)
@@ -461,8 +510,13 @@ final class Engine {
             var next=quotaProgress[agent]?.next ?? 0
             while next<packets.count {
                 var body=packets[next]
+                if dualControl != nil {
+                    request("quota.cache",extra:body)
+                    quotaDispatchAt=now.addingTimeInterval(0.25)
+                    return
+                }
                 body["type"]="quota.cache";body["token"]=token
-                guard send(body) else{break}
+                guard sendControl(body) else{break}
                 next+=1
                 // Quotas are background traffic. One segment per turn leaves
                 // control/ingress queues available for settings, diagnostics
@@ -478,6 +532,19 @@ final class Engine {
             }
             if now<quotaDispatchAt {return}
         }
+    }
+    private func acknowledgeQuota(_ reply:[String:Any]) {
+        guard let id=reply["id"] as? String,let entry=pending[id],entry.kind.hasPrefix("quota.") else{return}
+        pending[id]=nil
+        guard entry.kind=="quota.cache",let raw=entry.body["agent"] as? String,let agent=AgentID(rawValue:raw),
+              let sample=quotaSamples[agent],sample.id==entry.body["sample"] as? String else{return}
+        guard reply["ok"] as? Bool==true else {
+            quotaProgress[agent]=nil;quotaDispatchAt=Date().addingTimeInterval(2);return
+        }
+        let end=(entry.body["offset"] as? Int ?? 0)+AgentQuotaSample.segmentSize
+        if end>=sample.items.count {
+            quotaSent[agent]=(sample.id,Date());quotaProgress[agent]=nil
+        } else {quotaProgress[agent]=(sample.id,end/AgentQuotaSample.segmentSize)}
     }
     func notifyAgent(_ event:AgentEvent) {
         work.async {
@@ -505,7 +572,8 @@ final class Engine {
     }
     private func flushAgentNotifications() {
         pruneAgentNotifications()
-        guard !powerSuspended,!paused,!active,!computerSwitch.requesting,!computerSwitch.yielding else{return}
+        guard !powerSuspended,!paused,!active,!firmwareRelay.active,
+              !computerSwitch.requesting,!computerSwitch.yielding else{return}
         let now=Date()
         for (id,entry) in agentPending {
             if now>=entry.expires {agentPending.removeValue(forKey:id);continue}
@@ -515,7 +583,10 @@ final class Engine {
             guard authenticated || agentMulti else{continue}
             // Existing attachments only. Sending an alert never starts a BLE
             // connection, changes ownership, or refreshes a voice lease.
-            _=agentMulti ? sendOnAvailableLinks(entry.body):send(entry.body)
+            if agentMulti {
+                guard let packet=encode(entry.body,type:2) else{agentPending[id]=nil;continue}
+                submit(packet,over:notificationLinks,delivery:.mirror)
+            } else {sendControl(entry.body,attempt:entry.tries)}
             agentPending[id]=(entry.body,entry.expires,now,entry.tries+1)
         }
     }
@@ -536,6 +607,7 @@ final class Engine {
     private func tick() {
         guard !powerSuspended else { return }
         let monotonic=ProcessInfo.processInfo.systemUptime
+        firmwareRelay.tick()
         computerSwitch.tick(now:monotonic)
         if switchResultUntil>0 && monotonic>=switchResultUntil {emitSwitchResult("暂未完成切换，请重试")}
         if fastSwitchUntil>0 && monotonic>=fastSwitchUntil && !computerSwitch.requesting {
@@ -550,7 +622,7 @@ final class Engine {
         probeAudio()
         if powerHistory != nil,powerSamples.due(now:monotonic,
             connected:authenticated && !paused && state.powerAvailable,
-            busy:active || inputCommands.pendingCount>0 || computerSwitch.requesting || computerSwitch.yielding ||
+            busy:active || firmwareRelay.active || inputCommands.pendingCount>0 || computerSwitch.requesting || computerSwitch.yielding ||
                  pending.values.contains(where:{$0.kind.hasPrefix("power.")})) {
             request("power.get",extra:[:],kind:"power.sample")
         }
@@ -569,7 +641,7 @@ final class Engine {
         }
         let readiness="\(audioAvailable)/\(self.inputPermitted)/\(TimeZone.current.secondsFromGMT())"
         let changed=readiness != lastReadiness;lastReadiness=readiness
-        let busy=active || radioPlayback != nil || radioTransfer != nil || !pending.isEmpty ||
+        let busy=active || firmwareRelay.active || radioPlayback != nil || radioTransfer != nil || !pending.isEmpty ||
             inputCommands.pendingCount>0 || computerSwitch.requesting || computerSwitch.yielding
         let interval=StandbyHeartbeat.interval(blank:authenticated && deviceStandby,busy:busy,
                                                 wifi:wifiLastSeen,ble:bleLastSeen,now:now)
@@ -588,14 +660,12 @@ final class Engine {
                     }
                 } else if entry.kind.hasPrefix("radio.") {cancelRadio("电台同步超时，原列表已保留，请重新读取")}
                 else if entry.kind=="weather.cache" {nextWeather=now.addingTimeInterval(60)}
+                else if entry.kind.hasPrefix("quota.") {quotaDispatchAt=now.addingTimeInterval(2)}
                 else {DispatchQueue.main.async {self.onResult?(false,"设备没有响应，请检查连接后重试")}}
             }
             else {
-                // Small Wi-Fi heartbeats can remain fresh while a larger
-                // diagnostic response is lost. Retry this read over both
-                // authenticated paths, retaining the same correlation ID.
-                if entry.kind=="power.get" || entry.kind=="power.sample" { sendOnAvailableLinks(entry.body) }
-                else { send(entry.body) }
+                if (active || firmwareRelay.active) && entry.kind.hasPrefix("quota.") {continue}
+                sendControl(entry.body,attempt:entry.tries)
                 pending[id]=(entry.body,entry.tries+1,now,entry.kind)
             }
         }
@@ -622,7 +692,7 @@ final class Engine {
         guard !powerSuspended else {return}
         guard let packet=Packet.parse(data) else { return }
         if case .event(let body)=packet,body["event"] as? String=="agent.reply" {
-            guard !paused,!token.isEmpty,viaBLE || discovery.devices[device].map({LANSocket.sameEndpoint($0.endpoint,from)})==true,
+            guard !paused,!token.isEmpty,viaBLE ? trustedBLE : trustedWiFi.map({LANSocket.sameEndpoint($0,from)})==true,
                   let id=body["id"] as? String,agentPending.removeValue(forKey:id.lowercased()) != nil else{return}
             let ok=body["ok"] as? Bool==true
             DispatchQueue.main.async{self.onAgentResult?(ok ? "设备已接收提醒":body["state"] as? String=="disabled" ? "这台电脑的提醒已在设备上关闭":"设备未接受提醒")}
@@ -631,10 +701,11 @@ final class Engine {
         if case .event(let body)=packet,let event=body["event"] as? String,
            event=="connection.yield" || event=="connection.resume" {
             guard !paused,ownerEpoch>0,
-                  viaBLE || discovery.devices[device].map({LANSocket.sameEndpoint($0.endpoint,from)})==true else{return}
+                  viaBLE ? trustedBLE : trustedWiFi.map({LANSocket.sameEndpoint($0,from)})==true else{return}
             if authenticated || computerSwitch.yielding {
                 _=computerSwitch.control(body,boot:ownerBoot,owner:ownerEpoch,
-                    canYield:authenticated && !active && inputCommands.pendingCount==0 && pending.values.allSatisfy{$0.kind=="power.sample"},
+                    canYield:authenticated && !active && !firmwareRelay.active && inputCommands.pendingCount==0 &&
+                        pending.values.allSatisfy{$0.kind=="power.sample" || $0.kind.hasPrefix("quota.")},
                     now:ProcessInfo.processInfo.systemUptime)
             }
             return
@@ -650,8 +721,8 @@ final class Engine {
                 connectionMessage="请在设备上按上键确认"
                 if switchResultUntil>0 {emitSwitchResult("请在设备上确认这台电脑")}
             case "accepted":
-                peer=from;transport=viaBLE ? .bluetooth : .wifi
                 if !pending.values.contains(where:{$0.kind=="pair"}) {
+                    peer=from;transport=viaBLE ? .bluetooth : .wifi
                     connectionMessage="正在完成连接…";request("pair",extra:["request":connectionRequest])
                 }
             case "denied","expired","cancelled","busy","full":
@@ -662,16 +733,23 @@ final class Engine {
             }
             return
         }
+        if case .event(let body)=packet,body["event"] as? String=="device.hello",body["device"] as? String==device,
+           !viaBLE,let pinned=authorizedWiFi,Date().timeIntervalSince(wifiLastSeen)<ConnectionTiming.linkFresh,
+           !LANSocket.sameEndpoint(pinned,from) {return}
         if case .event(let body)=packet,let found=(viaBLE ? discovery.acceptBLE(body,id:device) : discovery.accept(body,from:from)) {
             guard !paused,found.id==device else { return }
             let advertisedOwner=VoiceControl.unsigned(body["owner"]) ?? 0
             let advertisedBoot=VoiceControl.unsigned(body["boot"]) ?? 0
+            if advertisedBoot==ownerBoot,body["authChecked"] as? Bool==true,
+               advertisedOwner>0,Int32(bitPattern:advertisedOwner &- ownerEpoch)<0,ownerEpoch != 0 {return}
             if computerSwitch.yielding {
                 guard body["authChecked"] as? Bool==true else{return}
                 if computerSwitch.ownerHello(authorized:body["authorized"] as? Bool==true,boot:advertisedBoot,owner:advertisedOwner) {return}
             }
             if !token.isEmpty,body["authChecked"] as? Bool==true,body["authorized"] as? Bool==false {
                 if body["trusted"] as? Bool==true {
+                    if advertisedOwner>0 {ownerBoot=advertisedBoot;ownerEpoch=advertisedOwner}
+                    if viaBLE {trustedBLE=true} else {trustedWiFi=from}
                     if connectIntent {
                         if fastSwitchUntil>ProcessInfo.processInfo.systemUptime && body["computerSwitch"] as? Int==1 && advertisedOwner>0 {
                             computerSwitch.begin(boot:advertisedBoot,owner:advertisedOwner,name:ComputerIdentity.displayName,now:ProcessInfo.processInfo.systemUptime)
@@ -693,14 +771,21 @@ final class Engine {
                 return
             }
             if token.isEmpty { if peer==nil || !viaBLE { peer=from };return }
-            guard body["authorized"] as? Bool==true else {
+            guard body["authorized"] as? Bool==true,body["authChecked"] as? Bool != false else {
                 if peer==nil { peer=found.hasWiFi ? found.endpoint : Self.bleEndpoint }
                 if Date().timeIntervalSince(lastBeacon)>1 { beacon(broadcast:false);lastBeacon=Date() }
                 return
             }
+            let channel=DualControl(body)
             let rebooted=bootID != nil && (body["boot"] as? Int) != bootID
-            if rebooted { disconnect("设备重新连接，请确认未完成的保存") }
+            if dualControl != nil && channel==nil && !rebooted {return}
+            if rebooted || (dualControl != nil && dualControl != channel) {
+                disconnect("设备重新连接，请确认未完成的保存")
+            }
             let reconnect = !authenticated
+            dualControl=channel
+            relayVersion=VoiceControl.unsigned(body["otaRelay"])==1 && VoiceControl.unsigned(body["ota"])==1 &&
+                body["authChecked"] as? Bool==true ? body["firmwareVersion"] as? String:nil
             quotaCapable=body["agentQuota"] as? Int==1
             weatherCapable=body["weatherCache"] as? Int==1;agentCapable=body["agentNotify"] as? Int==1;deviceStandby=body["standby"] as? Int==1
             state.powerAvailable=body["powerDiagnostics"] as? Int==1
@@ -715,8 +800,9 @@ final class Engine {
             bluetooth?.setNotificationOnly(false)
             authenticated=true;waitingForOwner=false;connectIntent=false;lastSeen=Date();connectionMessage=""
             if switchResultUntil>0 {emitSwitchResult("Vibe伴侣已切换")}
-            state.connectionNotice="";noticeUntil=0
-            if viaBLE { bleLastSeen=Date() } else { wifiLastSeen=Date() }
+            if viaBLE {trustedBLE=true;bleLastSeen=Date()}
+            else {trustedWiFi=from;authorizedWiFi=from;wifiLastSeen=Date()}
+            if peer==nil || (transport == .bluetooth)==viaBLE {peer=from}
             updateTransport();state.address=transport.title
             if reconnect {
                 DispatchQueue.main.async { [weak self] in self?.onQuotaReconnect?() }
@@ -725,13 +811,17 @@ final class Engine {
                 firmware.connect()
                 checkFirmware()
             }
-            let revision=(body["settingsRevision"] as? NSNumber)?.uint32Value
-            if (reconnect || (revision != nil && revision != settingsRevision)) && pending.isEmpty { request("config.get",extra:[:]) }
+            var newer=false
+            if let revision=VoiceControl.unsigned(body["settingsRevision"]) {
+                newer=settingsRevision.map { Int32(bitPattern:revision &- $0)>0 } ?? true
+            }
+            if !firmwareRelay.active && (reconnect || newer) && pending.isEmpty { request("config.get",extra:[:]) }
             return
         }
         guard !paused else { return }
-        if !viaBLE { guard let found=discovery.devices[device],LANSocket.sameEndpoint(found.endpoint,from) else { return } }
         if authenticated {
+            guard viaBLE ? bleLastSeen != .distantPast : authorizedWiFi.map({LANSocket.sameEndpoint($0,from)})==true else{return}
+            if case .event(let body)=packet,!acceptsReply(body) {return}
             lastSeen=Date();if viaBLE { bleLastSeen=Date() } else { wifiLastSeen=Date() }
             // Accept a recovered audio packet before considering a stall.
             switch packet {case .audio,.voice:break;default:updateTransport()}
@@ -748,8 +838,36 @@ final class Engine {
 #endif
             voice.accept(frame,via:viaBLE ? .bluetooth:.wifi,now:ProcessInfo.processInfo.systemUptime)
         case .event(let body):
-            guard authenticated || (pairing && body["event"] as? String=="config.reply") else { return };handle(body)
+            if !authenticated {
+                guard pairing,body["event"] as? String=="config.reply",let id=body["id"] as? String,
+                      pending[id]?.kind=="pair",viaBLE || discovery.devices[device].map({LANSocket.sameEndpoint($0.endpoint,from)})==true else{return}
+                peer=from;transport=viaBLE ? .bluetooth : .wifi
+                if body["ok"] as? Bool==true {
+                    if viaBLE {trustedBLE=true} else {trustedWiFi=from;authorizedWiFi=from}
+                }
+            }
+            handle(body)
         }
+    }
+
+    // Match the transaction, response family and negotiated owner before
+    // refreshing a link, consuming an eid or removing the pending request.
+    private func acceptsReply(_ body:[String:Any])->Bool {
+        guard let event=body["event"] as? String,
+              ["config.reply","computers.reply","power.reply","weather.reply","quota.reply","radio.reply","firmware.reply"].contains(event) else{return true}
+        if event=="quota.reply",(body["id"] as? String ?? "").isEmpty {return quotaAcceptanceReply != nil}
+        guard let id=body["id"] as? String else{return false}
+        let request:[String:Any]
+        if event=="firmware.reply" {
+            guard let result=firmwareResult,result.body["id"] as? String==id else{return false}
+            request=result.body
+        } else {
+            guard let entry=pending[id] else{return false}
+            let family=entry.kind=="pc.unpair" || entry.kind=="pair" ? "config" : String(entry.kind.prefix{$0 != "."})
+            guard event==family+".reply" else{return false}
+            request=entry.body
+        }
+        return request["dualControl"]==nil || (dualControl?.matches(request)==true && dualControl?.matches(body)==true)
     }
 
     private func handle(_ body:[String:Any]) {
@@ -761,7 +879,8 @@ final class Engine {
 #if VIBE_VOICE_BENCH
         case "fixture.reply":benchRun?.reply(body)
 #endif
-        case "quota.reply":quotaAcceptanceReply?(body) // No front-end error state.
+        case "quota.reply":acknowledgeQuota(body);quotaAcceptanceReply?(body)
+        case "firmware.pull","firmware.done":receiveFirmwareRelay(body)
         case "firmware.check":
             if let nonce = VoiceControl.unsigned(body["nonce"]), nonce != 0 {
                 desktopRestartAfter = ProcessInfo.processInfo.systemUptime + 420
@@ -840,6 +959,10 @@ final class Engine {
         case "power.reply":
             guard let id=body["id"] as? String,let entry=pending[id],entry.kind.hasPrefix("power.") else { return }
             pending.removeValue(forKey:id);state.powerLoading=false
+            if body["ok"] as? Bool==false {
+                if entry.kind != "power.sample" {state.powerError=body["error"] as? String ?? "设备忙，请稍后再试"}
+                return
+            }
             state.powerSnapshot=PowerSnapshot(body);state.powerError=""
             powerSamples.observed(now:ProcessInfo.processInfo.systemUptime)
             if let history=powerHistory,let snapshot=state.powerSnapshot,
@@ -847,7 +970,8 @@ final class Engine {
                 history.append(record)
             }
         case "config.reply":
-            guard let id=body["id"] as? String,let entry=pending.removeValue(forKey:id) else { return }
+            guard let id=body["id"] as? String,let entry=pending[id],entry.kind.hasPrefix("config.") || entry.kind=="pair" || entry.kind=="pc.unpair" else { return }
+            pending[id]=nil
             let ok=body["ok"] as? Bool ?? false
             if ok,entry.kind=="pair" {
                 token=candidateToken;candidateToken="";connectionRequest="";requestDelivered=false;pairing=false;authenticated=true;waitingForOwner=false;connectIntent=false;lastSeen=Date();connectionMessage=""
@@ -868,32 +992,16 @@ final class Engine {
             if ok,entry.kind=="config.get",computerManagement {request("computers.get",extra:[:])}
             if ok,(entry.kind=="config.get" || entry.kind=="pair"),radioTransfer==nil,(body["settings"] as? [String:Any])?["radio_list_version"] as? Int==1 { beginRadioRead() }
             if entry.kind != "config.get" { DispatchQueue.main.async { self.onResult?(ok,ok ? "已保存到设备" : (body["error"] as? String ?? "设备拒绝了这次操作")) } }
-        case "computers.reply":
-            guard let id=body["id"] as? String,let entry=pending[id],entry.kind.hasPrefix("computers.") else{return}
-            let ok=body["ok"] as? Bool==true,message=body["error"] as? String ?? ""
-            if !ok {
-                pending.removeValue(forKey:id)
-                DispatchQueue.main.async{self.onComputers?(self.computers,self.computerRevision,message)};return
-            }
-            guard let (rows,revision)=PairedComputer.parse(body) else{return}
-            pending.removeValue(forKey:id);computers=rows;computerRevision=revision
-            if ok,entry.kind=="computers.get",let own=rows.first(where:{$0.id==clientID}),own.name.isEmpty,!active {
-                let name=PairedComputer.localName()
-                request("computers.identify",extra:["target":clientID,"revision":revision,"name":name,"label":PairedComputer.label(name)]);return
-            }
-            DispatchQueue.main.async{self.onComputers?(rows,revision,ok ? "":message)}
-            if ok,!rows.contains(where:{$0.id==clientID}) {
-                PairingStore.remove(device);token="";paused=true;disconnect("已解除这台电脑的配对")
-            }
+        case "computers.reply":receiveComputers(body)
         case "config.changed":
             if !token.isEmpty { receiveSettings(body) }
         default: break
         }
     }
     private func checkFirmware(manual: UInt32 = 0) {
-        guard authenticated, !paused, !powerSuspended,
+        guard authenticated, !paused, !powerSuspended, firmwareRelay.prepareCheck(manual:manual != 0),
               let generation = firmware.begin(now: Date(), manual: manual) else { return }
-        firmwareResult = nil
+        firmwareResult = nil;relayOffered=false
         firmwareJob = FirmwareOffer.start { [weak self] offer in
             self?.work.async { [weak self] in self?.finishFirmware(generation,offer) }
         }
@@ -908,7 +1016,12 @@ final class Engine {
             result["version"] = offer.version
             result["sha256"] = offer.sha256
             result["size"] = offer.size
+            if let current=relayVersion,offer.canRelay,offer.isNewer(than:current) {
+                firmwareRelay.offer(offer);relayOffered=true
+                result["relay"]=1
+            }
         }
+        dualControl?.bind(&result)
         firmwareResult = (result, 0, .distantPast)
         deliverFirmwareResult()
     }
@@ -918,16 +1031,48 @@ final class Engine {
         guard let result = firmwareResult, authenticated, !paused, !powerSuspended,
               !active, inputCommands.pendingCount == 0, !computerSwitch.yielding,
               Date() >= result.deadline else { return }
-        send(result.body)
+        sendControl(result.body,attempt:result.attempts)
         firmwareResult = result.attempts >= 2 ? nil :
             (result.body, result.attempts+1, Date().addingTimeInterval(2))
+    }
+    private func receiveFirmwareRelay(_ body:[String:Any]) {
+        guard authenticated,!paused,!powerSuspended,!computerSwitch.yielding,relayVersion != nil else{return}
+        let done=body["event"] as? String=="firmware.done"
+        // A reconnect can deliver pulls before the new metadata check. Wait
+        // for the signed project's offer instead of rejecting a valid resume.
+        guard done || (relayOffered && !active && radioPlayback==nil) else{return}
+        let wasActive=firmwareRelay.active
+        guard firmwareRelay.handle(body,send:{ [weak self] packet,preferBLE in
+            guard let self,self.authenticated,!self.paused,!self.powerSuspended,self.relayVersion != nil,
+                  !self.computerSwitch.yielding,!self.active,self.radioPlayback==nil else{return false}
+            let links=self.ownerLinks
+            // Backpressure on an explicitly requested BLE repair must not
+            // bounce all of its blocks straight back to the known-lossy LAN.
+            if preferBLE && links.bluetooth {return self.bluetooth?.sendFirmware(packet)==true}
+            return links.submit(.first(.wifi),lan:{LANSocket.send(packet,from:self.socketFD,to:$0)},
+                                ble:{self.bluetooth?.sendFirmware(packet)==true})
+        }) else{return}
+        let now=ProcessInfo.processInfo.systemUptime
+        desktopRestartAfter=max(desktopRestartAfter,now+120)
+        if done {
+            let ok=body["ok"] as? Bool==true
+            let error=VoiceControl.unsigned(body["error"]) ?? 0
+            let percent=min(100,VoiceControl.unsigned(body["percent"]) ?? 0)
+            voiceLog.notice("Firmware relay done ok=\(ok) error=\(error) percent=\(percent)")
+            state.connectionNotice=ok ? "固件已传输，等待设备重启" : "固件更新失败（\(percent)%），请查看设备提示"
+            noticeUntil=now+10
+        } else if !wasActive {
+            firmwareResult=nil;stopWeather()
+            pending=pending.filter{!$0.value.kind.hasPrefix("quota.") && $0.value.kind != "power.sample"}
+            voiceLog.notice("Firmware relay started")
+        }
     }
     private func stopWeather() {
         weatherGeneration+=1;weatherJob?.cancel();weatherJob=nil
         pending=pending.filter{$0.value.kind != "weather.cache"}
     }
     private func refreshWeather() {
-        guard !powerSuspended,authenticated,!paused,weatherCapable,!active,radioPlayback==nil,weatherJob==nil,pending.isEmpty,Date()>=nextWeather,let location=weatherLocation else{return}
+        guard !powerSuspended,authenticated,!paused,weatherCapable,!active,!firmwareRelay.active,radioPlayback==nil,weatherJob==nil,pending.isEmpty,Date()>=nextWeather,let location=weatherLocation else{return}
         nextWeather=Date().addingTimeInterval(60);weatherGeneration+=1;let expected=weatherGeneration
         weatherJob=WeatherFetch(location:location) { [weak self] result in self?.work.async { [weak self] in
             guard let self=self,!self.powerSuspended,self.weatherGeneration==expected,self.authenticated,self.weatherLocation==location else{return}
@@ -947,10 +1092,10 @@ final class Engine {
     private func flushRadioPlayback() {
         guard !powerSuspended,authenticated,!paused,let playback=radioPlayback,var delivery=radioDelivery else { return }
         while delivery.hasCredit,let block=playback.take() { _=delivery.append(block) }
-        let found=discovery.devices[device],wifi=found.map{$0.hasWiFi && socketFD>=0} ?? false
-        for (packet,ble) in delivery.packets(now:Date().timeIntervalSince1970,wifi:wifi,ble:bluetooth?.isActive==true,primaryBLE:transport == .bluetooth) {
+        let links=ownerLinks
+        for (packet,ble) in delivery.packets(now:Date().timeIntervalSince1970,wifi:links.wifi != nil,ble:links.bluetooth,primaryBLE:transport == .bluetooth) {
             if ble { _=bluetooth?.send(packet) }
-            else if let endpoint=found?.endpoint { _=LANSocket.send(packet,from:socketFD,to:endpoint) }
+            else if let endpoint=links.wifi { _=LANSocket.send(packet,from:socketFD,to:endpoint) }
         }
         radioDelivery=delivery
         if Date().timeIntervalSince(radioReportAt)>=5 {
@@ -960,21 +1105,64 @@ final class Engine {
         }
         if let error=playback.failure(),delivery.frames.isEmpty,!radioFailureSent {
             radioFailureSent=true
-            sendOnAvailableLinks(["type":"playback.status","token":token,"session":playback.session,"failed":true])
+            if let packet=encode(["type":"playback.status","token":token,"session":playback.session,"failed":true],type:2) {
+                submit(packet,over:links,delivery:.mirror)
+            }
             voiceLog.error("Radio source stopped: \(error,privacy:.private)")
         }
     }
+    private func receiveComputers(_ body:[String:Any],removeCredential:(String)->Void={PairingStore.remove($0)}) {
+        guard let id=body["id"] as? String,let entry=pending[id],entry.kind.hasPrefix("computers.") else{return}
+        let message=body["error"] as? String ?? ""
+        guard body["ok"] as? Bool==true else {
+            pending.removeValue(forKey:id)
+            DispatchQueue.main.async{self.onComputers?(self.computers,self.computerRevision,message)}
+            return
+        }
+        guard let (rows,revision)=PairedComputer.parse(body) else{return}
+        pending.removeValue(forKey:id)
+        let own=rows.first(where:{$0.id==clientID})
+        let removingSelf=entry.kind=="computers.remove" && entry.body["target"] as? String==clientID
+        // A truncated or stale list must never revoke a local credential.
+        // Removal needs a matching explicit request and a consistent result.
+        guard (own==nil)==removingSelf else {
+            let saved=computers,previous=computerRevision
+            DispatchQueue.main.async{self.onComputers?(saved,previous,"电脑名单不完整，请刷新后重试")}
+            return
+        }
+        computers=rows;computerRevision=revision
+        if entry.kind=="computers.get",let own,own.name.isEmpty,!active {
+            let name=PairedComputer.localName()
+            request("computers.identify",extra:["target":clientID,"revision":revision,"name":name,"label":PairedComputer.label(name)]);return
+        }
+        DispatchQueue.main.async{self.onComputers?(rows,revision,"")}
+        if removingSelf {
+            removeCredential(device);token="";paused=true;disconnect("已解除这台电脑的配对")
+        }
+    }
     private func receiveSettings(_ body:[String:Any]) {
-        guard let settings=body["settings"],let data=try? JSONSerialization.data(withJSONObject:settings),var prefs=try? JSONDecoder().decode(DeviceSettings.self,from:data),prefs.valid else { return }
+        // Two carriers can deliver different revisions out of order. Revision
+        // zero follows UInt32.max within a boot. Explicit reads can refresh
+        // the UI at the same revision; a mirrored change cannot do so twice.
+        let revision=VoiceControl.unsigned(body["settingsRevision"])
+        if body["settingsRevision"] != nil && revision==nil {return}
+        if let previous=settingsRevision,let revision {
+            let delta=Int32(bitPattern:revision &- previous)
+            if delta<0 || (delta==0 && body["event"] as? String=="config.changed") {return}
+        }
+        guard let settings=body["settings"] as? [String:Any],let data=try? JSONSerialization.data(withJSONObject:settings),var prefs=try? JSONDecoder().decode(DeviceSettings.self,from:data),prefs.valid else { return }
         prefs.requireWeather()
         let location=WeatherLocation(prefs)
         if weatherLocation != location {stopWeather();weatherLocation=location;nextWeather = .distantPast}
-        settingsRevision=(body["settingsRevision"] as? NSNumber)?.uint32Value
+        if let revision {settingsRevision=revision}
         let value=prefs,source=device;DispatchQueue.main.async { self.onSettings?(value,source) }
     }
     private func makeVoiceSession()->VoiceSession {
         let value=VoiceSession(output:output,shortcut:keyboard)
-        value.beforeStart={ [weak self] in self?.stopWeather();self?.stopRadioPlayback() }
+        value.beforeStart={ [weak self] in
+            self?.stopWeather();self?.stopRadioPlayback()
+            if self?.firmwareRelay.active==true {self?.bluetooth?.discardFirmware()}
+        }
         value.send={ [weak self] body in
             guard let self,self.authenticated,!self.paused,!self.powerSuspended else {return false}
             var command=body;command["token"]=self.token
@@ -987,12 +1175,7 @@ final class Engine {
         value.sendFeedback={ [weak self] feedback in
             guard let self,self.authenticated,!self.paused,!self.powerSuspended,
                   let packet=feedback.packet(token:self.token) else{return false}
-            var submitted=false
-            if let found=self.discovery.devices[self.device],found.hasWiFi,self.socketFD>=0 {
-                submitted=LANSocket.send(packet,from:self.socketFD,to:found.endpoint)
-            }
-            if self.bluetooth?.isActive==true,self.bluetooth?.send(packet,voice:true)==true {submitted=true}
-            return submitted
+            return self.submit(packet,over:self.ownerLinks,delivery:.mirror,voice:true)
         }
         value.onProgress={ [weak self] packets,dropped in
             self?.state.packets+=packets;self?.state.dropped+=dropped
@@ -1034,7 +1217,8 @@ final class Engine {
     private func request(_ type:String,extra:[String:Any],kind:String?=nil) {
         let id=UUID().uuidString
         var body=extra;body["type"]=type;body["id"]=id;body["device"]=device;body["client"]=clientID;body["token"]=type=="pair" ? candidateToken : token
-        pending[id]=(body,1,Date(),kind ?? type);send(body)
+        if type != "pair" {dualControl?.bind(&body)}
+        pending[id]=(body,1,Date(),kind ?? type);sendControl(body)
     }
     func save(_ prefs:DeviceSettings,changes:[String:Any]) { work.async {
         guard self.authenticated,prefs.validForSave,!self.token.isEmpty else {
@@ -1062,7 +1246,10 @@ final class Engine {
     }
     private func cancelRadio(_ message:String) {
         guard let transfer=radioTransfer else { return }
-        if transfer.writing { send(["type":"radio.abort","transaction":transfer.transaction,"token":token]) }
+        if transfer.writing && authenticated {
+            var abort:[String:Any]=["type":"radio.abort","transaction":transfer.transaction,"token":token,"id":UUID().uuidString]
+            dualControl?.bind(&abort);sendControl(abort)
+        }
         radioTransfer=nil;pending=pending.filter { !$0.value.kind.hasPrefix("radio.") }
         DispatchQueue.main.async { self.onRadioLoading?(false);self.onResult?(false,message) }
     }
@@ -1090,14 +1277,26 @@ final class Engine {
         let value=ComputerSwitch()
         value.send={ [weak self] body in
             guard let self,!self.powerSuspended,!self.paused,!self.token.isEmpty else{return}
-            var packet=body;packet["token"]=self.token;_=self.sendOnAvailableLinks(packet)
+            var command=body;command["token"]=self.token
+            guard let packet=self.encode(command,type:2) else{return}
+            self.submit(packet,over:self.notificationLinks,delivery:.mirror)
         }
         value.onYield={ [weak self] in
             guard let self else{return}
             self.disconnect("设备正在切换电脑",preserveAlerts:true);self.waitingForOwner=true;self.publish()
         }
         value.onResume={ [weak self] in
-            guard let self else{return};self.lastBeacon = .distantPast;self.connectionMessage="";self.publish()
+            guard let self,self.running,!self.paused,!self.powerSuspended,!self.token.isEmpty else{return}
+            // Yield cleared the active peer. BLE-only Macs cannot rely on a
+            // later LAN discovery to resume authenticated status beacons.
+            // Keep input closed until the device confirms ownership again.
+            self.connectionMessage=""
+            self.peer=self.trustedBLE ? Self.bleEndpoint:self.trustedWiFi
+            if self.peer != nil {
+                self.bluetooth?.setNotificationOnly(false)
+                self.beacon(broadcast:false);self.lastBeacon=Date()
+            }
+            self.publish()
         }
         value.onSwitched={ [weak self] in
             guard let self else{return};self.fastSwitchUntil=0;self.connectIntent=false;self.waitingForOwner=false
@@ -1114,15 +1313,17 @@ final class Engine {
     private func disconnect(_ message:String,preserveAlerts:Bool=false) {
         waitingForOwner=false
         transportPolicy.reset()
-        firmware.reset()
+        dualControl=nil;authorizedWiFi=nil
+        if !preserveAlerts {trustedWiFi=nil;trustedBLE=false}
+        firmware.reset();firmwareRelay.reset();relayVersion=nil;relayOffered=false
         firmwareJob?.cancel();firmwareJob=nil;firmwareResult=nil
         stopWeather();weatherLocation=nil;stopRadioPlayback()
         authenticated=false;pairing=false;connectionMessage="";deviceStandby=false;wifiLastSeen = .distantPast;bleLastSeen = .distantPast;state.powerAvailable=false;state.powerLoading=false
         powerSamples.disconnected()
         if !preserveAlerts {agentPending.removeAll();agentMulti=false}
-        agentCapable=false;computerManagement=false;quotaCapable=false;quotaSent.removeAll();quotaProgress.removeAll()
+        agentCapable=false;computerManagement=false;quotaCapable=false;quotaSent.removeAll();quotaProgress.removeAll();quotaClears.removeAll()
         cancelRadio(message)
-        let interrupted = !pending.isEmpty
+        let interrupted = pending.values.contains{!$0.kind.hasPrefix("quota.") && $0.kind != "power.sample"}
         if pending.values.contains(where:{$0.kind.hasPrefix("computers.")}) {
             let rows=computers,revision=computerRevision
             DispatchQueue.main.async{self.onComputers?(rows,revision,"连接已断开，请重连后刷新")}
@@ -1140,6 +1341,7 @@ final class Engine {
             value.agentMulti=true;value.authenticated=false;value.waitingForOwner=true
             var endpoint=sockaddr_in();endpoint.sin_family=sa_family_t(AF_INET);endpoint.sin_port=UInt16(33333).bigEndian;endpoint.sin_addr.s_addr=inet_addr("192.168.1.20")
             _=value.discovery.accept(["event":"device.hello","device":value.device,"paired":true],from:endpoint)
+            value.trustedWiFi=endpoint
             let id=UUID().uuidString.lowercased();value.agentPending[id]=(["type":"agent.notify","id":id],Date().addingTimeInterval(120),.distantPast,0)
             let packet=Data([2])+(try! JSONSerialization.data(withJSONObject:["event":"agent.reply","id":id,"ok":true]))
             var foreign=endpoint;foreign.sin_addr.s_addr=inet_addr("192.168.1.21")
@@ -1158,7 +1360,7 @@ final class Engine {
         }
         var legacy=AgentEvent(agent:.codex,kind:.completed,session:"legacy-helper",key:AgentEvent.digest("legacy"),project:"")
         legacy.id="ABCDEF01-2345-6789-ABCD-EF0123456789"
-        value.work.sync {value.agentMulti=true;value.token=String(repeating:"a",count:64)}
+        value.work.sync {value.agentMulti=true;value.trustedBLE=true;value.token=String(repeating:"a",count:64)}
         value.notifyAgent(legacy)
         value.work.sync {
             let id=legacy.id.lowercased()
@@ -1201,6 +1403,7 @@ final class Engine {
             engine.device="aabbccddeeff";engine.clientID="11111111-1111-1111-1111-111111111111"
             engine.token=String(repeating:"a",count:64);engine.authenticated=true;engine.quotaCapable=true
             engine.peer=endpoint;engine.socketFD=sender.descriptor;engine.lastSeen=Date();engine.transport = .wifi
+            engine.authorizedWiFi=endpoint;engine.wifiLastSeen=Date()
             defer {engine.socketFD = -1}
             let metrics=(0..<9).map {AgentQuotaMetric(label:"window \($0)",remaining:50,minutes:300)}
             engine.quotaSamples[.codex]=AgentQuotaSample(id:"quota-dispatch",agent:.codex,owner:"test",captured:Date(),items:metrics)
@@ -1281,6 +1484,7 @@ final class Engine {
             var endpoint=Self.bleEndpoint
             endpoint.sin_addr.s_addr=inet_addr("192.0.2.20")
             _=engine.discovery.accept(["event":"device.hello","device":engine.device,"paired":true],from:endpoint)
+            engine.authorizedWiFi=endpoint;engine.wifiLastSeen=Date();engine.bleLastSeen=Date()
             let now=ProcessInfo.processInfo.systemUptime
             engine.inputCommands.observe(milliseconds:now*1000,now:now)
             engine.handle(["event":"voice.start","voiceVersion":2,"voiceSession":"0000000000000001", "voiceRequest":1,"eid":1])
@@ -1372,8 +1576,109 @@ final class Engine {
         check(keys.isEmpty,"no handover message synthesizes voice keys or Enter")
         owner.disconnect("test complete");target.disconnect("test complete")
     }
+    static func testHandoverRecovery(_ check:(Bool,String)->Void) {
+        let engine=Engine(preview:true,lanEnabled:false,keyboard:Shortcut(permissionCheck:{true},eventSink:{_,_,_ in}),
+                          output:TestVoiceOutput())
+        let id="aabbccddeeff"
+        engine.device=id;engine.token=String(repeating:"a",count:64);engine.running=true
+        engine.discovery.foundBLE(id,identifier:UUID(),connectable:true)
+        let hello:[String:Any]=["event":"device.hello","device":id,"paired":true,"authorized":true,
+            "trusted":true,"authChecked":true,"computerSwitch":1,"boot":7,"owner":12]
+        func feed(_ body:[String:Any]) {
+            let packet=Data([2])+(try! JSONSerialization.data(withJSONObject:body))
+            engine.processPacket(packet,from:Self.bleEndpoint,viaBLE:true)
+        }
+        for timeout in [false,true] {
+            feed(hello);engine.pending.removeAll()
+            let request=UUID().uuidString.lowercased()
+            let yield:[String:Any]=["event":"connection.yield","request":request,
+                "target":UUID().uuidString.lowercased(),"boot":7,"owner":12]
+            feed(yield)
+            check(engine.computerSwitch.yielding && engine.peer==nil && engine.trustedBLE &&
+                  engine.trustedWiFi==nil && !engine.authenticated,"yield retains only a trusted BLE recovery route")
+            var resume=yield;resume["event"]="connection.resume"
+            if timeout {engine.computerSwitch.tick(now:ProcessInfo.processInfo.systemUptime+4)}
+            else {feed(resume)}
+            let firstProbe=engine.lastBeacon
+            check(!engine.computerSwitch.yielding && engine.peer?.sin_addr.s_addr==Self.bleEndpoint.sin_addr.s_addr &&
+                  firstProbe != .distantPast && !engine.authenticated && engine.pending.isEmpty,
+                  "resume or timeout restores status probes before any authorized hello")
+            feed(resume)
+            check(engine.lastBeacon==firstProbe && !engine.authenticated,"a duplicate resume cannot open input or restart recovery")
+            feed(hello)
+            check(engine.authenticated && !engine.waitingForOwner && engine.transport == .bluetooth,
+                  "a fresh authorized BLE hello restores the original session without a LAN")
+        }
+        engine.disconnect("test complete")
+    }
+    static func testComputerRemoval(_ check:(Bool,String)->Void) {
+        let engine=Engine(preview:true,keyboard:Shortcut(permissionCheck:{true},eventSink:{_,_,_ in}))
+        let own="11111111-1111-1111-1111-111111111111",other="22222222-2222-2222-2222-222222222222"
+        engine.clientID=own;engine.device="aabbccddeeff";engine.authenticated=true
+        engine.token=String(repeating:"a",count:64)
+        let row:[String:Any]=["client":own,"alerts":true,"current":true,"name":"Mac"]
+        var removed:[String]=[]
+        func reply(_ kind:String,_ target:String,_ ok:Bool,_ rows:[[String:Any]]) {
+            let id=UUID().uuidString
+            engine.pending[id]=(["target":target],1,Date(),kind)
+            let response:[String:Any]=["id":id,"event":"computers.reply","ok":ok,
+                "revision":"0123456789abcdef","computers":rows]
+            for _ in 0..<2 {engine.receiveComputers(response){removed.append($0)}}
+        }
+        reply("computers.get","",true,[row])
+        reply("computers.get","",true,[])
+        reply("computers.set",own,true,[])
+        reply("computers.remove",other,true,[])
+        reply("computers.remove",own,false,[])
+        reply("computers.remove",own,true,[row])
+        check(removed.isEmpty && engine.authenticated && !engine.token.isEmpty && engine.computers.first?.id==own,
+              "incomplete or conflicting replies preserve the credential and the previous computer list")
+        reply("computers.remove",own,true,[])
+        check(removed==[engine.device] && engine.token.isEmpty && engine.paused && !engine.authenticated,
+              "only a successful self-removal revokes the local credential exactly once")
+    }
+    static func testSettingsOrder(_ check:(Bool,String)->Void) {
+        let engine=Engine(preview:true,keyboard:Shortcut(permissionCheck:{true},eventSink:{_,_,_ in}))
+        let id="aabbccddeeff"
+        engine.device=id;engine.token=String(repeating:"a",count:64)
+        var endpoint=Self.bleEndpoint;endpoint.sin_addr.s_addr=inet_addr("192.0.2.20")
+        var hello:[String:Any]=["event":"device.hello","device":id,"paired":true,"authorized":true,
+            "trusted":true,"authChecked":true,"boot":7,"owner":12]
+        func feed(_ body:[String:Any],ble:Bool=false) {
+            let packet=Data([2])+(try! JSONSerialization.data(withJSONObject:body))
+            engine.processPacket(packet,from:ble ? Self.bleEndpoint:endpoint,viaBLE:ble)
+        }
+        func change(_ revision:UInt32?,_ city:String)->[String:Any] {
+            var prefs=DeviceSettings();prefs.city=city
+            var body:[String:Any]=["event":"config.changed","settings":prefs.object]
+            if let revision {body["settingsRevision"]=revision}
+            return body
+        }
+        feed(hello);feed(hello,ble:true);engine.pending.removeAll()
+        feed(change(UInt32.max,"A"));feed(change(0,"B"))
+        feed(change(UInt32.max,"C"),ble:true);feed(change(0,"D"),ble:true)
+        check(engine.settingsRevision==0 && engine.weatherLocation?.city=="B","late and mirrored changes cannot overwrite a wrapped revision")
+        hello["settingsRevision"]=UInt32.max;feed(hello,ble:true)
+        check(engine.pending.isEmpty,"a delayed hello cannot request a stale settings refresh")
+        var reply=change(0,"E");reply["event"]="config.reply"
+        engine.receiveSettings(reply)
+        check(engine.pending.isEmpty && engine.weatherLocation?.city=="E","an explicit config.get refreshes the current revision")
+        feed(change(25,"F"))
+        hello["boot"]=8;hello["settingsRevision"]=0;feed(hello)
+        check(engine.settingsRevision==nil,"a new boot clears the prior settings generation")
+        feed(change(0,"G"));check(engine.weatherLocation?.city=="G","the first change after reboot may use revision zero")
+        engine.disconnect("legacy")
+        hello["settingsRevision"]=nil;feed(hello)
+        feed(change(nil,"H"));feed(change(nil,"I"))
+        check(engine.settingsRevision==nil && engine.weatherLocation?.city=="I","unversioned settings still work on legacy firmware")
+        engine.disconnect("test complete")
+    }
     static func testConnections(_ check:(Bool,String)->Void) {
         testComputerSwitch(check)
+        testHandoverRecovery(check)
+        testComputerRemoval(check)
+        testSettingsOrder(check)
+        testDualControl(check)
         let engine=Engine(preview:true)
         engine.clientID="11111111-1111-1111-1111-111111111111";engine.device="aabbccddeeff"
         engine.setBluetoothPairingRepair("112233445566",required:true)
@@ -1437,6 +1742,7 @@ final class Engine {
             // arrive. Age it and exercise the production timeout path.
             fallback.request("power.get",extra:[:])
             let id=fallback.pending.keys.first!,entry=fallback.pending[id]!
+            fallback.authorizedWiFi=endpoint;fallback.wifiLastSeen=Date()
             fallback.pending[id]=(entry.body,1,Date().addingTimeInterval(-2),entry.kind)
             fallback.tick()
             // Loopback delivery can trail send() on a nonblocking socket.
@@ -1529,6 +1835,116 @@ final class Engine {
             check(radio.radioPlayback==nil && radio.radioActivity==nil,"unsupported format cannot create a decoder or timing activity")
         }
     }
+    private static func testDualControl(_ check:(Bool,String)->Void) {
+        let wifi=Self.bleEndpoint
+        var foreign=wifi;foreign.sin_port=UInt16(33334).bigEndian
+        let links=ControlLinks(wifi:wifi,bluetooth:true)
+        var attempts:[ConnectionTransport]=[]
+        func record(_ links:ControlLinks,_ delivery:ControlLinks.Delivery,fail:Bool=false)->[ConnectionTransport] {
+            attempts=[]
+            links.submit(delivery,lan:{_ in attempts.append(.wifi);return !fail},
+                         ble:{attempts.append(.bluetooth);return !fail})
+            return attempts
+        }
+        for first in ConnectionTransport.allCases {
+            let other:ConnectionTransport=first == .wifi ? .bluetooth:.wifi
+            check(record(links,.first(first),fail:true)==[first,other],"local send failure immediately tries the remaining link")
+            check(record(ControlLinks(wifi:nil,bluetooth:true),.first(first))==[.bluetooth],"BLE alone reaches the owner")
+            check(record(ControlLinks(wifi:wifi,bluetooth:false),.first(first))==[.wifi],"Wi-Fi alone reaches the owner")
+            for command in ["pair","config.set","computers.remove","pc.unpair","power.reset","radio.commit","weather.cache","quota.cache","firmware.result"] {
+                var payload:[String:Any]=["type":command]
+                if command != "pair" {payload["dualControl"]=1}
+                let firstSend=ControlLinks.delivery(payload,primary:first,attempt:0)
+                let retry=ControlLinks.delivery(payload,primary:first,attempt:1)
+                check(record(links,firstSend)==[first] && record(links,retry)==[other],"lost \(command) response chooses the alternate attachment")
+            }
+            check(record(links,ControlLinks.delivery(["type":"power.reset"],primary:first,attempt:1))==[first],"legacy writes do not gain replay semantics")
+        }
+        check(record(links,.mirror)==[.wifi,.bluetooth],"payloads that require duplication submit on both legs")
+        check(record(ControlLinks(wifi:nil,bluetooth:false),.mirror).isEmpty,"discovery cannot substitute for an authorized leg")
+
+        let engine=Engine(preview:true,keyboard:Shortcut(permissionCheck:{true},eventSink:{_,_,_ in}),output:TestVoiceOutput())
+        engine.work.sync {
+            engine.device="aabbccddeeff";engine.clientID=UUID().uuidString.lowercased()
+            engine.token=String(repeating:"a",count:64)
+            engine.discovery.foundBLE(engine.device,identifier:UUID(),connectable:true)
+            var hello:[String:Any]=["event":"device.hello","device":engine.device,"authorized":true,"authChecked":true,
+                "trusted":true,"paired":true,"agentMulti":1,"boot":UInt32.max,"owner":16,"dualControl":1,"agentQuota":1]
+            func feed(_ body:[String:Any],_ endpoint:sockaddr_in?=nil) {
+                let data=Data([2])+(try! JSONSerialization.data(withJSONObject:body))
+                engine.processPacket(data,from:endpoint ?? Self.bleEndpoint,viaBLE:endpoint==nil)
+            }
+            feed(hello)
+            let scope=DualControl(hello)!
+            check(engine.authenticated && engine.transport == .bluetooth && engine.authorizedWiFi==nil && engine.dualControl==scope,
+                  "an authorized BLE-only hello negotiates control without a LAN")
+            guard let read=engine.pending.first else{check(false,"missing initial configuration read");return}
+            check(read.value.kind=="config.get" && scope.matches(read.value.body),"first read carries the owner generation")
+            engine.pending.removeAll()
+            engine.request("power.reset",extra:[:])
+            let id=engine.pending.keys.first!
+            var ack:[String:Any]=["event":"power.reply","eid":101,"id":id,"battery":89,"ctrlBoot":UInt32.max,"ctrlOwner":16]
+            feed(["event":"device.hello","device":engine.device,"authChecked":false,"authorized":false],wifi)
+            feed(ack,wifi)
+            check(engine.pending[id] != nil && engine.wifiLastSeen == .distantPast,"an anonymous secondary route cannot acknowledge an owner write")
+            feed(hello,wifi)
+            feed(hello,foreign)
+            feed(ack,foreign)
+            check(engine.pending[id] != nil && LANSocket.sameEndpoint(engine.authorizedWiFi!,wifi),"a foreign endpoint cannot replace a live authorized route")
+            var wrong=ack;wrong["event"]="config.reply";feed(wrong)
+            wrong=ack;wrong["ctrlOwner"]=15;feed(wrong,wifi)
+            wrong=ack;wrong["ctrlBoot"]=nil;feed(wrong)
+            check(engine.pending[id] != nil && !engine.recentEvents.contains(101),"wrong reply family, stale owner and missing boot cannot consume a write")
+            feed(ack,wifi);ack["battery"]=2;feed(ack)
+            check(engine.pending.isEmpty && engine.recentEvents.filter{$0==101}.count==1,"either authorized route can retire a write exactly once")
+            let now=Date()
+            let rows=(0..<9).map{_ in AgentQuotaMetric(label:String(repeating:"\\",count:24),kind:2,
+                resetsAt:now.timeIntervalSince1970+30000000,amount:"999999999999.99",currency:"USD")}
+            let sample=AgentQuotaSample(id:String(repeating:"\\",count:64),agent:.codex,owner:String(repeating:"\\",count:64),
+                captured:now,items:rows,name:String(repeating:"\\",count:32))
+            engine.quotaSamples[.codex]=sample;engine.flushQuotas()
+            guard let quota=engine.pending.first else{check(false,"missing negotiated quota packet");return}
+            check(engine.encode(quota.value.body,type:2) != nil && quota.value.body["owner"] as? String==sample.owner &&
+                  scope.matches(quota.value.body),"maximum escaped quota fields fit 1536 bytes with owner identity preserved")
+            check(engine.quotaProgress.isEmpty && engine.quotaSent.isEmpty,"enqueue alone never commits a negotiated quota segment")
+            let receipt:[String:Any]=["event":"quota.reply","id":quota.key,"ok":true,"ctrlBoot":UInt32.max,"ctrlOwner":16]
+            feed(receipt);feed(receipt,wifi)
+            check(engine.quotaProgress[.codex]?.next==1 && engine.pending.isEmpty,"mirrored receipts advance the quota window once")
+            engine.request("config.set",extra:[:])
+            let stale=engine.pending.keys.first!
+            hello["owner"]=17;feed(hello,wifi)
+            hello["owner"]=16;feed(hello)
+            check(engine.ownerEpoch==17 && engine.pending[stale]==nil && engine.bleLastSeen == .distantPast,
+                  "owner change clears old requests and a delayed hello cannot restore a stale attachment")
+            engine.pending.removeAll()
+            // Install an isolated loader. A real HTTPS request is forbidden
+            // even if a regression admits an unexpected pull in this test.
+            var ended=0
+            engine.firmwareRelay=FirmwareRelay(queue:engine.work,loader:{ _ in throw FirmwareRelayError.download })
+            engine.firmwareRelay.onEnd={ended+=1}
+            engine.relayVersion="1.1.3";engine.firmware.connect()
+            let offer=FirmwareOffer(version:"1.1.4",sha256:String(repeating:"b",count:64),size:FirmwarePull.imageSize)
+            let generation=engine.firmware.begin(now:Date())!
+            engine.finishFirmware(generation,offer)
+            let result=engine.firmwareResult?.body ?? [:]
+            check(result["relay"] as? Int==1 && engine.dualControl?.matches(result)==true && !engine.firmwareRelay.active,
+                  "newer authorized offer advertises relay without downloading")
+            let session="0011223344556677"
+            let pull:[String:Any]=["event":"firmware.pull","sha256":offer.sha256,"session":session,"offset":0,"mask":15,"attempt":0]
+            feed(pull)
+            check(!engine.firmwareRelay.active,"a stale attachment cannot request a download")
+            feed(pull,wifi);feed(pull,wifi)
+            check(engine.firmwareRelay.active && engine.firmwareResult==nil && engine.desktopRestartAfter>ProcessInfo.processInfo.systemUptime,
+                  "one confirmed pull starts a transfer and protects against desktop restart")
+            engine.quotaDispatchAt = .distantPast;engine.flushQuotas()
+            check(engine.pending.isEmpty,"background quota does not compete with update data")
+            let done:[String:Any]=["event":"firmware.done","session":session,"ok":true,"error":0,"percent":100]
+            feed(done,wifi);feed(done,wifi);feed(pull,wifi)
+            check(!engine.firmwareRelay.active && ended==1 && !engine.state.connectionNotice.isEmpty,"completion closes both routes, publishes status and fences late pulls")
+            engine.disconnect("test")
+            check(engine.dualControl==nil && !engine.relayOffered && engine.authorizedWiFi==nil,"disconnect clears negotiated capabilities and credentials for routing")
+        }
+    }
     private static func testTrustedStandby(_ check:(Bool,String)->Void) {
         let engine=Engine(preview:true,lanEnabled:false,bleEnabled:false)
         engine.device="aabbccddeeff";engine.token=String(repeating:"a",count:64)
@@ -1619,7 +2035,8 @@ final class Engine {
             let source=DispatchSource.makeReadSource(fileDescriptor:connection.descriptor,queue:engine.work)
             source.setCancelHandler{Darwin.close(connection.descriptor)};source.resume();engine.reader=source
             var endpoint=Self.bleEndpoint;endpoint.sin_port=receiver.port.bigEndian
-            engine.peer=endpoint;engine.authenticated=true
+            engine.peer=endpoint;engine.authenticated=true;engine.authorizedWiFi=endpoint;engine.wifiLastSeen=Date()
+            engine.dualControl=DualControl(["authChecked":true,"authorized":true,"dualControl":1,"boot":42,"owner":8])
             engine.radioTransfer=try! RadioListTransfer(stations:[],revision:1,capacity:20)
             engine.handle(["event":"radio.open","session":"0123456789abcdef","url":"http://127.0.0.1:9/absent","window":10])
             check(engine.radioActivity != nil && engine.radioClock != nil && engine.radioPlayback != nil,"sleep cleanup starts with a live radio activity and decoder")
@@ -1642,6 +2059,11 @@ final class Engine {
         let packet=received>1 ? Data(bytes[1..<received]):Data()
         let command=(try? JSONSerialization.jsonObject(with:packet)) as? [String:Any]
         check(command?["type"] as? String=="radio.abort","sleep cancels a pending station-list write before closing its transport")
+        _=Darwin.poll(&readable,1,500)
+        let next=Darwin.recv(receiver.descriptor,&bytes,bytes.count,0)
+        let disconnectPacket=(try? JSONSerialization.jsonObject(with:next>1 ? Data(bytes[1..<next]):Data())) as? [String:Any]
+        check(disconnectPacket?["type"] as? String=="pc.disconnect" && disconnectPacket?["ctrlBoot"] as? Int==42 && disconnectPacket?["ctrlOwner"] as? Int==8,
+              "late mirrored disconnect cannot release a later owner generation")
         engine.suspendForSleep();engine.stop();engine.start()
         engine.work.sync {
             check(engine.powerSuspended && !engine.running && engine.timer==nil,"repeated stop or permission reload cannot bypass sleep suspension")
@@ -1677,7 +2099,7 @@ final class Engine {
         running=false
         audioProbeGeneration+=1;audioProbeBusy=false;audioAvailable=false;lastAudioProbe = .distantPast
         cancelRadio("连接已结束，未确认的修改请重新读取")
-        if authenticated { sendOnAvailableLinks(["type":"pc.disconnect","token":token,"device":device,"client":clientID]) }
+        if authenticated { sendDisconnect() }
         cancelConnectionRequest()
         // Release radio links before potentially slow Core Audio disposal.
         bluetooth?.shutdown();bluetooth=nil
@@ -1702,11 +2124,11 @@ extension Engine {
     static func runQuotaDeviceTest(ble:Bool)->Int32 {
         guard let id=UserDefaults.standard.string(forKey:"device"),PairingStore.load(id) != nil else{return 2}
         setbuf(stdout,nil)
-        let engine=Engine(lanEnabled:!ble),clock=DispatchSource.makeTimerSource(queue:.main)
+        let engine=Engine(lanEnabled:!ble,bleEnabled:ble),clock=DispatchSource.makeTimerSource(queue:.main)
         let deadline=Date().addingTimeInterval(50),sample=UUID().uuidString,newSample=UUID().uuidString
         let stamp=Int(Date().timeIntervalSince1970*1000)
         var armed=false,done=false,step=0,baseline=0
-        func send(_ body:[String:Any]) {_=engine.send(body.merging(["token":engine.token]){a,_ in a},viaBLE:ble)}
+        func send(_ body:[String:Any]) {engine.sendControl(body.merging(["token":engine.token]){a,_ in a})}
         func clear(_ value:String) {send(["type":"quota.clear","agent":"quota-test","owner":"local-acceptance","sample":value])}
         func fixture(_ value:String,_ ttl:Int,_ version:Int)->[String:Any] {
             ["type":"quota.cache","schema":1,"agent":"quota-test","name":"Quota test","owner":"local-acceptance","sample":value,"stamp":version,"ttl_ms":ttl,"age_ms":0,

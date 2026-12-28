@@ -18,6 +18,10 @@ static const char *update_failure_hint(vibe_update_error_t error) {
     case UPDATE_MEMORY: return "内存不足，请重试";
     case UPDATE_LAYOUT: return "分区不符，需 USB 更新";
     case UPDATE_CONNECT: return "安全连接失败";
+    case UPDATE_DNS: return "DNS 连接失败";
+    case UPDATE_RELAY_LOST: return "请连接电脑后重试";
+    case UPDATE_RELAY_FETCH: return "电脑下载失败，请重试";
+    case UPDATE_RELAY_STALE: return "请重新检查更新";
     case UPDATE_HTTP: return "下载服务异常";
     case UPDATE_SIZE: return "文件大小不符";
     case UPDATE_TIMEOUT: return "下载超时，请重试";
@@ -45,7 +49,8 @@ static void render_update(const vibe_model_t *m,const vibe_status_t *s) {
     put(page_subtitle,line);
     if (busy) {
         state=u->phase==UPDATE_REBOOT?"即将重启":"正在安装";
-        hint="请保持开机";
+        hint=u->relay?"请保持电脑连接":"请保持开机";
+        if (u->relay && !u->percent && u->phase==UPDATE_INSTALLING) state="正在获取固件";
         if (u->phase==UPDATE_INSTALLING && u->retries) {
             snprintf(reason,sizeof(reason),"网络重连 %u · 请保持开机",u->retries);
             hint=reason;
@@ -65,7 +70,8 @@ static void render_update(const vibe_model_t *m,const vibe_status_t *s) {
         if (checking) hint="等待 Mac 返回结果";
         else if (u->phase==UPDATE_CHECK_FAILED) hint="请连接 Mac 后重试";
         else if (!offered) hint="上键让 Mac 检查更新";
-        else if (!s->wifi) hint="请先连接 Wi-Fi";
+        else if (u->relay && !s->peer) hint="请先连接电脑";
+        else if (!u->relay && !s->wifi) hint="请先连接 Wi-Fi";
         else if (m->radio_requested) hint="请先退出收音机";
         else if (m->timer==V_TIMER_RUNNING && offered) hint="请先暂停专注";
         else if (!checking && offered) {

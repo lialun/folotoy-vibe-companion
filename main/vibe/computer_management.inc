@@ -1,19 +1,35 @@
 /* Controller-only, current-input authenticated commands. Names/permissions
  * share the existing atomic NVS blob. Never expose a credential in a reply. */
-static void computers_reply(const char *id,const char *error) {
-    cJSON *r=cJSON_CreateObject();if(!r)return;
-    cJSON_AddStringToObject(r,"event","computers.reply");cJSON_AddStringToObject(r,"id",id);
-    cJSON_AddBoolToObject(r,"ok",error==NULL);if(error)cJSON_AddStringToObject(r,"error",error);
-    if(error){send_object(r);return;}
-    char revision[17];snprintf(revision,sizeof(revision),"%016llx",(unsigned long long)vibe_trusted_revision(&v_computers));
-    cJSON_AddStringToObject(r,"revision",revision);
-    cJSON *rows=cJSON_AddArrayToObject(r,"computers");
-    for(unsigned i=0;rows && i<v_computers.count;i++) {
-        const vibe_trusted_computer_t *v=&v_computers.entries[i];cJSON *row=cJSON_CreateObject();if(!row)break;
-        cJSON_AddStringToObject(row,"client",v->client);cJSON_AddStringToObject(row,"name",v->name);
-        cJSON_AddBoolToObject(row,"alerts",!v->alerts_disabled);cJSON_AddBoolToObject(row,"current",!strcmp(v->token,v_status.token));cJSON_AddItemToArray(rows,row);
+static cJSON *computers_snapshot(const char *id,const char *error) {
+    cJSON *r=cJSON_CreateObject();
+    if (!r || !cJSON_AddStringToObject(r,"event","computers.reply") ||
+        !cJSON_AddStringToObject(r,"id",id) || !cJSON_AddBoolToObject(r,"ok",error==NULL)) goto failed;
+    if (error) {
+        if (!cJSON_AddStringToObject(r,"error",error)) goto failed;
+        return r;
     }
-    send_object(r);
+    char revision[17];snprintf(revision,sizeof(revision),"%016llx",(unsigned long long)vibe_trusted_revision(&v_computers));
+    if (!cJSON_AddStringToObject(r,"revision",revision)) goto failed;
+    cJSON *rows=cJSON_AddArrayToObject(r,"computers");
+    if (!rows) goto failed;
+    for(unsigned i=0;i<v_computers.count;i++) {
+        const vibe_trusted_computer_t *v=&v_computers.entries[i];
+        cJSON *row=cJSON_CreateObject();
+        if (!row || !cJSON_AddItemToArray(rows,row)) {cJSON_Delete(row);goto failed;}
+        if (!cJSON_AddStringToObject(row,"client",v->client) || !cJSON_AddStringToObject(row,"name",v->name) ||
+            !cJSON_AddBoolToObject(row,"alerts",!v->alerts_disabled) ||
+            !cJSON_AddBoolToObject(row,"current",!strcmp(v->token,v_status.token))) goto failed;
+    }
+    return r;
+failed:
+    /* A truncated success could make a paired Mac infer it was removed. */
+    cJSON_Delete(r);
+    return NULL;
+}
+static void computers_reply(const char *id,const char *error) {
+    cJSON *r=computers_snapshot(id,error);
+    if (!r && !error) r=computers_snapshot(id,"设备忙，请稍后再试");
+    if (r) send_object(r);
 }
 static void computers_command(const cJSON *o,const char *type,const char *id) {
     if(v_model.recording || vibe_network_voice_active()){computers_reply(id,"请在语音结束后操作");return;}
@@ -42,6 +58,11 @@ static void computers_command(const cJSON *o,const char *type,const char *id) {
     if(!save_computers(&next)){computers_reply(id,"保存失败，原配对记录已保留");return;}
     int index=vibe_trusted_index(&next,target->valuestring);
     if(remove || (index>=0 && next.entries[index].alerts_disabled))vibe_agent_remove_computer(&v_status.agent_alert,vibe_agent_hash(target->valuestring));
+    response.final=self;
     computers_reply(id,NULL);
-    if(self)vibe_network_release();
+    if(self) {
+        v_status.token[0]=0;v_status.peer_seen_ms=0;v_status.peer=false;
+        v_status.audio_ready=false;v_status.hotkey_ready=false;
+        vibe_network_release();
+    }
 }

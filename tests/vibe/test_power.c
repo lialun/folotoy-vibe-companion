@@ -38,7 +38,7 @@ bool bsp_button_idle_wakeup_armed(void) { return true; }
 int bsp_battery_soc(void) { return 84; }
 int bsp_battery_mv(void) { return 4000; }
 static cJSON *reply(const char *id,bool reset) {
-    char *wire=vibe_power_reply(id,reset);assert(wire && strlen(wire)<=1536);
+    char *wire=vibe_power_reply(id,reset,0,0);assert(wire && strlen(wire)<=1536);
     cJSON *result=cJSON_Parse(wire);free(wire);assert(result);return result;
 }
 static void *deny_json_alloc(size_t size) {(void)size;assert(!"power reply tried to allocate a JSON DOM");return NULL;}
@@ -95,7 +95,8 @@ int main(void) {
     assert(number(o,"voice_sessions")==1);cJSON_Delete(o);
     /* The response formatter remains usable without any cJSON allocations. */
     cJSON_InitHooks(&(cJSON_Hooks){.malloc_fn=deny_json_alloc,.free_fn=free});
-    char *bounded=vibe_power_reply("escaped\"\\\nrequest",false);assert(bounded && strlen(bounded)<=1536);
+    char *bounded=vibe_power_reply("escaped\"\\\nrequest",false,UINT32_MAX,UINT32_MAX);assert(bounded && strlen(bounded)<=1536);
+    assert(strstr(bounded,"ctrlOwner") && strstr(bounded,"ctrlBoot"));
     cJSON_InitHooks(NULL);
     o=cJSON_Parse(bounded);assert(o && !strcmp(cJSON_GetObjectItemCaseSensitive(o,"id")->valuestring,"escaped\"\\\nrequest"));
     free(bounded);cJSON_Delete(o);

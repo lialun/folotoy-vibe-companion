@@ -141,7 +141,24 @@ jobs:
       - name: Prepare installation guides, release notes and all file checksums
         run: python3 tools/package_release.py release
 
+      # A release made from the exact signed binaries tested on hardware
+      # can create the tag as well. Never replace its ZIP, feed or firmware
+      # with a later build of the same version.
+      - name: Check for an existing release or draft
+        id: publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fxq -- "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "Keeping the existing release for $GITHUB_REF_NAME"
+          else
+            echo "create=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish verified release
+        if: steps.publication.outputs.create == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: "${{ github.ref_name }}"

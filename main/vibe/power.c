@@ -87,7 +87,7 @@ static ssize_t lock_cookie_write(void *cookie,const char *bytes,size_t length) {
     return lock_write(cookie,bytes,(int)length);
 }
 #endif
-char *vibe_power_reply(const char *id, bool reset) {
+char *vibe_power_reply(const char *id,bool reset,uint32_t boot,uint32_t owner) {
     /* Reuse allocator counters, before allocating the diagnostic response.
      * Match the 8-bit heap used for audio/decoder/cache allocations. */
     multi_heap_info_t heap;
@@ -126,6 +126,10 @@ char *vibe_power_reply(const char *id, bool reset) {
     cJSON quoted={.type=cJSON_String,.valuestring=(char *)id};
     if (!cJSON_PrintPreallocated(&quoted,out+used,VIBE_JSON_MAX+1-used,false)) {free(out);return NULL;}
     used+=(unsigned)strlen(out+used);
+    if (owner) {
+        n=snprintf(out+used,VIBE_JSON_MAX+1-used,",\"ctrlBoot\":%lu,\"ctrlOwner\":%lu",(unsigned long)boot,(unsigned long)owner);
+        if (n<0 || (unsigned)n>=VIBE_JSON_MAX+1-used) {free(out);return NULL;}used+=(unsigned)n;
+    }
 #define U64(value) ((unsigned long long)(value))
     n=snprintf(out+used,VIBE_JSON_MAX+1-used,
         ",\"elapsed_ms\":%llu,\"uptime_ms\":%llu,\"voice_ms\":%llu,\"voice_sessions\":%u,"

@@ -2,9 +2,9 @@
 
 # 在 Mac 安装 Vibe 伴侣
 
-**请先安装并打开 [Vibe 伴侣 Mac 桌面 App 1.1.3](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.3)。** 语音输入、AI 任务提醒和额度查看都需要它。
+**请先安装并打开 [Vibe 伴侣 Mac 桌面 App 1.1.4](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.4)。** 语音输入、AI 任务提醒和额度查看都需要它。
 
-已有“系统更新”的设备请从“设备设置 → 系统更新”检查。装有旧版 Vibe 且没有该入口时，请先阅读[分段迁移说明](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.3/docs/vibe/release.zh_CN.md)，使用同版 `Vibe-USB-migration.zip`。请勿擦除全片或用完整镜像覆盖已有设备，否则可能丢失配对和设置。
+已有“系统更新”的设备请从“设备设置 → 系统更新”检查。装有旧版 Vibe 且没有该入口时，请先阅读[分段迁移说明](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.4/docs/vibe/release.zh_CN.md)，使用同版 `Vibe-USB-migration.zip`。请勿擦除全片或用完整镜像覆盖已有设备，否则可能丢失配对和设置。
 
 使用支持自动更新的版本时，点击左下角版本号即可检查 Mac 新版、调整自动更新或选择仅用 GitHub。自动模式在 GitHub 访问失败后改用第三方 GH-Proxy。已发布的 1.1.2 需手动原位替换一次才能启用，保留原应用名和位置。固件升级仍须在设备上确认。
 

@@ -6,9 +6,10 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 source = (root / "main/vibe/update_worker.c").read_text()
-stream = source[source.index("// Range metadata"):source.index("static void run(")]
+stream = source[source.index("// Relay intake"):source.index("static void run(")]
 ports = r'''
 #include "update.h"
+#include "update_relay.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -33,14 +34,26 @@ typedef struct {
 typedef esp_http_client_config_t *esp_http_client_handle_t;
 typedef struct {unsigned bytes;} mbedtls_sha256_context;
 static struct {bool wifi;vibe_update_view_t update;} v_status;
+static vibe_update_error_t unavailable(void){return v_status.wifi?UPDATE_NOT_READY:UPDATE_OFFLINE;}
 static esp_partition_t current={V_UPDATE_APP,V_UPDATE_SLOT},dest={0x360000,V_UPDATE_SLOT};
 static esp_http_client_config_t client;
 static unsigned connections,closes,begin,written,aborts,commits,pos,waits,ends;
 static uint8_t image[V_UPDATE_FULL];
 enum scenario { NORMAL, SLOW, CUT, WRONG_RANGE, DUPLICATE, IGNORE_RANGE, STALL, SHORT, WRONG_HASH, BAD_SIGNER, FAILED_WRITE, LOW, WRONG_LENGTH };
 static enum scenario mode;
-static uint64_t vibe_now(void){return 0;}
-static bool allowed(void){return true;}
+static uint64_t clock_ms;
+static bool owner_lost;
+static uint64_t vibe_now(void){return clock_ms;}
+static bool allowed(void){return !owner_lost;}
+enum {ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME=0x8001,V_DELIVERY_BOTH=1,pdTRUE=1};
+static int worker=1;
+static unsigned wakes;
+static void xTaskNotifyGive(int task){assert(task==worker);wakes++;}
+static void ulTaskNotifyTake(int clear,unsigned ms){assert(clear);if(!wakes)clock_ms+=ms;wakes=0;}
+static void vibe_send_json_owned(const char *msg,unsigned owner,int delivery);
+static int esp_http_client_get_and_clear_last_tls_error(esp_http_client_handle_t h,int *code,int *flags) {
+    (void)h;(void)code;(void)flags;return 0;
+}
 static bool power(void){return mode!=LOW || !written;}
 static const esp_partition_t *esp_ota_get_running_partition(void){return &current;}
 static const esp_partition_t *esp_ota_get_next_update_partition(void *p){(void)p;return &dest;}
@@ -99,11 +112,65 @@ static int esp_http_client_read(esp_http_client_handle_t h,char *buf,unsigned n)
 }
 '''
 cases = r'''
+enum fault { MIRROR, REPAIR, NO_REPLY, LOSS, FETCH, CORRUPT, STALE };
+static enum fault fault;
+static unsigned pulls;
+static void vibe_send_json_owned(const char *msg,unsigned owner,int delivery) {
+    assert(owner==33 && delivery==V_DELIVERY_BOTH);
+    unsigned offset=0,mask=0,attempt=0;
+    const char *at=strstr(msg,"\"offset\":");
+    assert(at && sscanf(at,"\"offset\":%u,\"mask\":%u,\"attempt\":%u",&offset,&mask,&attempt)==3);
+    assert(strstr(msg,"\"session\":\"123456789abcdef0\"") && offset==incoming->base && mask==incoming->mask);
+    pulls++;
+    uint8_t wire[13+1024]={8,0xf0,0xde,0xbc,0x9a,0x78,0x56,0x34,0x12};
+    if(fault==NO_REPLY)return;
+    if(fault==LOSS && offset>=131072) {owner_lost=true;return;}
+    if(fault>=FETCH) {
+        wire[13]=(uint8_t)(1+fault-FETCH);
+        vibe_update_chunk(wire,14,owner);return;
+    }
+    for(int k=3;k>=0;k--) {
+        if(!(mask&(1u<<k)))continue;
+        if(fault==REPAIR && k==1 && attempt==0 && offset%16384==0)continue;
+        unsigned start=offset+1024*k;
+        for(unsigned i=0;i<4;i++)wire[9+i]=(uint8_t)(start>>(8*i));
+        memcpy(wire+13,image+start,1024);
+        unsigned baseline=wakes;
+        vibe_update_chunk(wire,sizeof(wire),owner+1);
+        wire[1]^=2;
+        vibe_update_chunk(wire,sizeof(wire),owner);
+        wire[1]^=2;
+        vibe_update_chunk(wire,sizeof(wire)-1,owner);
+        assert(wakes==baseline);
+        vibe_update_chunk(wire,sizeof(wire),owner);
+        wire[13]^=1;
+        vibe_update_chunk(wire,sizeof(wire),owner);
+        assert(wakes==baseline+1);
+    }
+}
+static void relay_check(enum fault f,enum scenario scenario,vibe_update_error_t expected) {
+    vibe_package_t pkg={.size=V_UPDATE_FULL};
+    memset(pkg.sha,'0',64);
+    vibe_relay_t win;
+    update_relay_start(&win,0x123456789abcdef0ULL,33);
+    incoming=&win;fault=f;mode=scenario;owner_lost=false;clock_ms=0;
+    pulls=wakes=connections=closes=begin=written=aborts=commits=waits=ends=0;
+    vibe_update_error_t result=install(&pkg,"1.2.0",&win);
+    if(result!=expected)fprintf(stderr,"Fault %d, case %d at %u: got %d expected %d\n",f,scenario,written,result,expected);
+    assert(result==expected);
+    assert(!connections && !closes && commits==(expected==UPDATE_OK) && begin==ends+aborts);
+    if(expected==UPDATE_OK) {
+        assert(written==V_UPDATE_SLOT && win.next==V_UPDATE_FULL);
+        assert(f==REPAIR ? pulls>V_UPDATE_FULL/V_RELAY_WINDOW : pulls==V_UPDATE_FULL/V_RELAY_WINDOW);
+    }
+    if(f==NO_REPLY)assert(clock_ms>=90000 && clock_ms<91000);
+    incoming=NULL;
+}
 static void check(enum scenario which,vibe_update_error_t expected) {
     mode=which;connections=closes=begin=written=aborts=commits=waits=ends=0;
     vibe_package_t pkg={.size=V_UPDATE_FULL};
     memset(pkg.sha,'0',64);
-    assert(install(&pkg,"1.2.0")==expected);
+    assert(install(&pkg,"1.2.0",NULL)==expected);
     assert(connections==closes && commits==(expected==UPDATE_OK) && begin==ends+aborts);
     if(which==STALL || which==SHORT)assert(connections==4 && aborts==1);
     if(which==CUT)assert(connections==2 && written==V_UPDATE_SLOT);
@@ -120,6 +187,13 @@ int main(void) {
     check(STALL,UPDATE_TIMEOUT);check(SHORT,UPDATE_SHORT);check(WRONG_HASH,UPDATE_HASH);
     check(BAD_SIGNER,UPDATE_SIGNATURE);check(FAILED_WRITE,UPDATE_FLASH);
     check(LOW,UPDATE_BATTERY);check(WRONG_LENGTH,UPDATE_SIZE);
+    relay_check(MIRROR,NORMAL,UPDATE_OK);relay_check(REPAIR,NORMAL,UPDATE_OK);
+    relay_check(NO_REPLY,NORMAL,UPDATE_TIMEOUT);relay_check(LOSS,NORMAL,UPDATE_RELAY_LOST);
+    relay_check(FETCH,NORMAL,UPDATE_RELAY_FETCH);relay_check(CORRUPT,NORMAL,UPDATE_HASH);
+    relay_check(STALE,NORMAL,UPDATE_RELAY_STALE);relay_check(MIRROR,LOW,UPDATE_BATTERY);
+    relay_check(MIRROR,BAD_SIGNER,UPDATE_SIGNATURE);relay_check(MIRROR,WRONG_HASH,UPDATE_HASH);
+    relay_check(MIRROR,FAILED_WRITE,UPDATE_FLASH);
+    puts("OTA relay: full image, reordering, loss, mirrored duplicates, ownership, timeout and safety gates PASS");
     puts("OTA stream: partial TLS read, timeout, resume, wrong ranges, abort, verification and boot selection PASS");
 }
 '''

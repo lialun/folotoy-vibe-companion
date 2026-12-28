@@ -13,7 +13,7 @@ static bool notification_receive(cJSON *o,const struct sockaddr_in *from,bool bl
     /* No new popup, sound, outbound ATT wait or queue storage while capture
      * owns its retained tail. Desktop retains the original event and retries
      * later, with its original expiry and ID. */
-    bool busy=v_model.recording || voice_streaming || v_status.provisioning || v_status.switching;
+    bool busy=update_busy(v_status.update.phase) || v_model.recording || voice_streaming || v_status.provisioning || v_status.switching;
     if(busy){xSemaphoreGive(v_mutex);return true;}
     if(trusted) {
         const vibe_trusted_computer_t *computer=&v_computers.entries[index];
@@ -35,7 +35,7 @@ static bool notification_receive(cJSON *o,const struct sockaddr_in *from,bool bl
     char json[160];int n=snprintf(json,sizeof(json),"{\"event\":\"%s\",\"id\":\"%s\",\"ok\":%s,\"state\":\"%s\"}",
         !strcmp(type,"agent.notify")?"agent.reply":"notification.reply",id,allowed?"true":"false",state);
     if(n>0 && (size_t)n<sizeof(json)) {
-        if(ble)(void)vibe_ble_try_control(ntohs(from->sin_port)-1,json,n);
+        if(ble) {if (ble_endpoint_current(from)) (void)vibe_ble_try_control(ntohs(from->sin_port)-1,json,n);}
         else {unsigned char packet[161];packet[0]=2;memcpy(packet+1,json,n);(void)sendto(udp,packet,n+1,MSG_DONTWAIT,(const struct sockaddr *)from,sizeof(*from));}
     }
     return true;

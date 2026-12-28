@@ -11,6 +11,16 @@ is optional. The computer can also forward a compact weather/air cache over
 either link. Direct device weather downloads remain an optional fallback when
 Wi-Fi and sufficient memory are available.
 
+## Dual-link delivery and firmware relay
+
+The desktop binds both links of a device to one session. Discovery only locates a peer. Control requires the current computer's authorization. Other trusted computers retain their notification channel without taking ownership of voice input.
+
+With `dualControl: 1`, settings, computer management, station lists, weather, quotas, diagnostics and update results carry a request ID, boot ID and owner generation. The desktop can retry an unanswered request over the other available link. Both paths can return the same response. A bounded replay table reserves 12 entries for mutations and 8 rolling entries for other requests for up to 30 seconds. Cached replies share a 2304-byte budget. Recording and installation can release response bodies while retaining the IDs. A remembered duplicate without a response body returns busy. Refresh state before deciding to retry.
+
+Real-time voice keeps its frame merging and repair policy. Radio selects a path using playback progress and missing frames.
+
+A device advertises `otaRelay: 1` and its current version. The desktop replies with `relay: 1` for a supported newer image. Only a second physical confirmation starts `firmware.pull`. Each request identifies the session, SHA-256, a 4 KiB aligned offset and a mask of missing 1 KiB blocks. Repairs may use the other link. The device hashes the image in order and writes only to the inactive application slot. The full hash, layout, version and firmware signature must pass before switching slots. No receive window is allocated before confirmation. The relay allows 90 seconds for the first block, 20 seconds for each subsequent block and 30 minutes overall. Progress does not survive reboot.
+
 ## First connection
 
 The welcome page introduces Bluetooth and Wi-Fi. Its three physical keys select

@@ -44,14 +44,13 @@ Pair up to four Macs. Switch where you dictate while still receiving task alerts
 
 **Switch Macs** — Choose Switch to this Mac in the menu bar on the destination Mac. Confirm each Mac on the device when connecting for the first time.
 
-**Wi-Fi** — Bluetooth works independently. Wireless updates require Wi-Fi. Hold Settings, select Device settings → Wi-Fi and join the Vibe-Setup hotspot on your phone. If setup does not open within ten seconds, visit http://192.168.4.1/ . Select a 2.4 GHz network, enter its password and connect. The hotspot closes and Bluetooth resumes after saving. Use the same menu to retry or switch networks.
+**Wi-Fi** — Bluetooth works independently. When both the device and the desktop app support firmware relay, you can update over Bluetooth alone. Older firmware still needs device Wi-Fi or a segmented USB migration for the first upgrade. Hold Settings, select Device settings → Wi-Fi and join the Vibe-Setup hotspot on your phone. If setup does not open within ten seconds, visit http://192.168.4.1/ . Select a 2.4 GHz network, enter its password and connect. The hotspot closes and Bluetooth resumes after saving. Use the same menu to retry or switch networks.
 
-**Upgrade an existing device** — Update the Mac app first. Hold Settings and open Device settings → System update. With the battery above 50%, stop the radio, pause the focus timer and press Settings twice to confirm. Keep the device powered. If the menu is missing, follow the [segmented USB migration guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.3/docs/vibe/release.md) to preserve settings and pairings.
+**Upgrade an existing device** — Update the Mac app first. Hold Settings and open Device settings → System update. With the battery above 50%, stop the radio, pause the focus timer and press Settings twice to confirm. Keep the device powered. If the menu is missing, follow the [segmented USB migration guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.4/docs/vibe/release.md) to preserve settings and pairings.
 
 ## Changes
 
-v1.1.3
+v1.1.4
 
-- Added over-the-air firmware updates.
-- Added automatic desktop app updates.
-- Fixed clipped endings when dictating back to back.
+- Settings and quota sync retry over Bluetooth or Wi-Fi if the other link stops responding.
+- The desktop app can relay firmware updates to the device over Bluetooth alone.

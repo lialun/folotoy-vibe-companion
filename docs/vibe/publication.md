@@ -1,6 +1,6 @@
 **English** · [简体中文](publication.zh_CN.md)
 
-# v1.1.3 publication materials
+# v1.1.4 publication materials
 
 This page maintains publication copy, artwork and claim boundaries. Refer to the live GitHub Release and community page for actual publication status.
 
