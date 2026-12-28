@@ -14,10 +14,9 @@
 
 ## v1.1.3 - 2026-12-28
 
-- Check for device firmware on connection and every 12 hours. Install over Wi-Fi only after confirmation with battery above 50%. Resume interrupted downloads, verify signatures and roll back failed first boots.
-- Add signed Mac updates with GitHub first and GH-Proxy as a fallback. Defer restarts during dictation, pairing and saves.
-- Preserve the previous utterance on rapid presses and reduce redundant transmissions during Bluetooth congestion.
-- Existing single-slot Vibe devices require a one-time segmented USB migration.
+- **Wireless firmware updates.** Confirm when to install and keep your settings and pairings.
+- **Automatic Mac updates.** The app installs updates when idle, outside dictation and pairing.
+- **Fixed clipped speech.** Pressing again quickly preserves the end of the previous phrase.
 
 ## v1.1.2 - 2026-12-21
 

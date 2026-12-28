@@ -1,20 +1,48 @@
 **English** · [简体中文](README.md)
 
-# Vibe Companion
+# Vibe Companion · Built for Vibe Coding
 
-Turn a FoloToy AI Passport into a wireless dictation button for your Mac. Hold to speak and release to finish. When Codex, Claude Code or another agent finishes a task or needs you, the display lights up. Check remaining quotas and reset times on the same screen.
+> ⚠️ **Install the Vibe Companion Mac app before you start. The core features require the desktop app as well as the firmware.**
+>
+> Requires macOS 13 or later · [Download the Mac app](https://github.com/lialun/folotoy-vibe-companion/releases/latest)
 
-**[Install firmware online](https://ai-passport.folotoy.cn/plays/2174/)** · **[Download the Mac app](https://github.com/lialun/folotoy-vibe-companion/releases/latest)**
+**Dictation, coding agent alerts and AI usage tracking in one device.**
+
+#### 🎙️ Code by voice
+
+Describe a feature, talk through a design or request changes using a voice input tool such as WeType or Doubao.
+
+#### 📶 Bluetooth + Wi-Fi dual-link audio
+
+Built for the network restrictions and patchy Wi-Fi common in offices.
+
+- Personal devices can’t join the company Wi-Fi? Connect directly over Bluetooth.
+- The office network isolates devices? Bluetooth can still carry your voice to the Mac.
+- Weak signal? Bluetooth and Wi-Fi carry speech together. The Mac removes duplicates and fills gaps in one stream with frames from the other.
+
+**Across four weak Wi-Fi tests, all 4,243 audio frames arrived with no dropped frames or playback interruptions.**
+
+#### 🔔 Coding agent alerts
+
+Choose from 10 built-in coding agent integrations or connect a custom agent. The screen lights up when a task finishes, needs approval or awaits your answer.
+
+#### 📊 AI usage tracking
+
+See remaining quotas, balances and reset times across multiple AI services.
+
+#### 💻 One companion for multiple Macs
+
+Pair up to four Macs. Switch where you dictate while still receiving task alerts from the others.
 
 ![A Codex completion alert from Studio Mac on the AI Passport beside a laptop](assets/brand/v110-real/desk.png)
 
-**Updating an existing device to 1.1.3**　Install the [Mac update](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.3) first. If your Vibe device offers System update, check under Device settings and confirm to install. For older Vibe versions without this menu, use the [one-time USB migration](docs/vibe/release.md) to avoid overwriting settings and pairings.
+**Upgrading** — Install the new Mac app first. If System update is missing, use the [USB migration package](https://github.com/lialun/folotoy-vibe-companion/releases/download/v1.1.3/Vibe-USB-migration.zip) to keep settings and pairings. [Migration guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.3/docs/vibe/release.md)
 
 ## First-time setup
 
 Supports macOS 13 or later on Apple Silicon and Intel Macs.
 
-1. **Install the firmware and Mac app.** Follow the instructions on the [Vibe Companion firmware page](https://ai-passport.folotoy.cn/plays/2174/). Then download and install the Mac app from [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest).
+1. **Install the app and firmware.** Download and install the Mac app from [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest). For a new device, follow the [community installation guide](https://ai-passport.folotoy.cn/plays/2174/).
 2. **Connect the device.** Use Bluetooth, Wi-Fi or both. With both connections active, audio travels over both links so one can fill gaps in the other. Click Connect in the app and confirm the computer name on the device the first time you pair.
 3. **Set up permissions as needed.** Allow Bluetooth or local network access when prompted. For dictation, follow the [setup guide](docs/vibe/install.md) to configure audio, your input method and Accessibility access. Skip voice setup if you only want agent alerts and quotas.
 4. **Connect your agents.** Open Agent alerts in the Mac app and install the integrations you use. The device can then receive task alerts and show the quotas or balances each service provides.

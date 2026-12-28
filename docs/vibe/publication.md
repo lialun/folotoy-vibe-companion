@@ -4,7 +4,7 @@
 
 This page maintains publication copy, artwork and claim boundaries. Refer to the live GitHub Release and community page for actual publication status.
 
-## Vibe Companion · Mac Dictation and AI Task Alerts
+## Vibe Companion · Built for Vibe Coding
 
 [GitHub release notes](release-notes.md) · [Community description, instructions and changes](community-copy.md)
 

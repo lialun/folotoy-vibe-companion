@@ -1,20 +1,48 @@
 [English](README.en.md) · **简体中文**
 
-# Vibe 伴侣
+# Vibe 伴侣 · 为 Vibe Coding 而生
 
-把 FoloToy AI Passport 变成 Mac 的无线语音输入器。按住说话，松手结束。Codex、Claude Code 等 Agent 完成任务或需要你处理时，设备会亮屏提醒。剩余额度和重置时间也能直接在设备上查看。
+> ⚠️ **使用前必须安装 Vibe 伴侣 Mac 桌面客户端，仅刷入固件无法使用核心功能。**
+>
+> 支持 macOS 13 及以上版本 · [下载桌面客户端](https://github.com/lialun/folotoy-vibe-companion/releases/latest)
 
-**[在线安装固件](https://ai-passport.folotoy.cn/plays/2174/)** · **[下载 Mac 客户端](https://github.com/lialun/folotoy-vibe-companion/releases/latest)**
+**语音输入、Coding Agent 任务提醒、AI 额度监控，一台设备搞定。**
+
+#### 🎙️ 用语音编程
+
+说出你的开发需求、设计思路和修改意见，支持微信输入法、豆包输入法等主流语音输入工具。
+
+#### 📶 蓝牙 + Wi-Fi 双路传输
+
+专为复杂办公网络环境设计。
+
+- 公司 Wi-Fi 有接入限制？蓝牙直连，无需配网。
+- 办公网络开启了设备隔离？仍可使用蓝牙传输语音。
+- 无线信号不稳定？蓝牙与 Wi-Fi 同时传输，自动去重、互补丢帧。
+
+**四组弱网实测，4,243 帧语音全部送达，零丢帧、零播放中断。**
+
+#### 🔔 Coding Agent 任务提醒
+
+支持 10 款主流 Coding Agent，也支持自定义接入。任务完成、等待审批、需要你回答问题时，设备主动亮屏提醒。
+
+#### 📊 AI 额度监控
+
+集中展示多个 AI 服务的剩余额度、账户余额和重置时间。
+
+#### 💻 多台 Mac，一台伴侣
+
+最多配对四台 Mac，快速切换语音输入目标，同时接收其他电脑的任务提醒。
 
 ![桌边的 AI Passport 显示来自 Studio Mac 的 Codex 任务完成提醒](assets/brand/v110-real/desk.png)
 
-**已有设备升级至 1.1.3**　先更新 [Mac 客户端](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.3)。设备已有“系统更新”时，从“设备设置 → 系统更新”检查，确认后才会安装。旧版 Vibe 没有该入口时，请先[用 USB 分段迁移](docs/vibe/release.zh_CN.md)，避免完整刷机覆盖配置和配对。
+**老用户请先更新 Mac 客户端。** 设备没有“系统更新”入口时，请按[USB 分段迁移指南](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.3/docs/vibe/release.zh_CN.md)升级，避免完整刷机清除配置和配对。
 
 ## 第一次使用
 
 支持 macOS 13 及以上版本，兼容 Apple Silicon 和 Intel Mac。
 
-1. **安装固件和客户端。** 打开 [Vibe 伴侣固件页](https://ai-passport.folotoy.cn/plays/2174/)，按网页提示安装固件。再从 [GitHub Releases](https://github.com/lialun/folotoy-vibe-companion/releases/latest) 下载并安装 Mac 客户端。
+1. **安装客户端和固件。** 打开 [GitHub 发布页](https://github.com/lialun/folotoy-vibe-companion/releases/latest)下载并安装 Mac 客户端。新设备按[官方社区页面](https://ai-passport.folotoy.cn/plays/2174/)提示安装固件。
 2. **连接设备。** 蓝牙和 Wi-Fi 都可以单独使用，也可以同时连接。两者都连上时，语音会通过两条路径传输，一路丢失的片段可以由另一路补上。在客户端点“连接”，首次连接时在设备上确认电脑名称。
 3. **按需授权和配置。** 按客户端提示允许蓝牙或局域网访问。要用语音输入，再按[设置指南](docs/vibe/install.zh_CN.md)配置音频、输入法和辅助功能权限。只用 Agent 提醒和额度时可以跳过语音设置。
 4. **接入 Agent。** 在客户端打开“Agent 提醒”，选择常用的 Agent 并安装集成。接入后，设备就能接收任务提醒，并显示该服务提供的额度或余额。

@@ -89,7 +89,7 @@ jobs:
           if-no-files-found: error
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     # Only the tag environment may hold release signing credentials.
     environment: ${{ github.ref_type == 'tag' && 'macos-signing' || 'macos-checks' }}
     steps:

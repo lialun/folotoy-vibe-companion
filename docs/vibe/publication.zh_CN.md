@@ -4,7 +4,7 @@
 
 本文件集中维护发布文案、图片与表述边界。线上发布状态以 GitHub Release 和固件网站的实际页面为准。
 
-## Vibe 伴侣 · Mac 语音输入与 AI 任务提醒
+## Vibe 伴侣 · 为 Vibe Coding 而生
 
 [GitHub 发布说明](release-notes.zh_CN.md) · [社区介绍、操作步骤与更新日志](community-copy.zh_CN.md)
 

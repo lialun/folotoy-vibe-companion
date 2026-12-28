@@ -2,7 +2,9 @@
 
 # Install Vibe Companion on Mac
 
-**Use the [Mac app and device firmware 1.1.3](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.3).** If your device already has System update, check there under Device settings. For an older Vibe installation without that entry, use the matching `Vibe-USB-migration.zip` and read the [segmented migration guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.3/docs/vibe/release.md) first. A full erase or full image can remove settings and pairings.
+**Install and open the [Vibe Companion Mac app 1.1.3](https://github.com/lialun/folotoy-vibe-companion/releases/tag/v1.1.3) first.** Dictation, task alerts and quotas all require it.
+
+If your device already has System update, check there under Device settings. For an older Vibe installation without that entry, use the matching `Vibe-USB-migration.zip` and read the [segmented migration guide](https://github.com/lialun/folotoy-vibe-companion/blob/v1.1.3/docs/vibe/release.md) first. A full erase or full image can remove settings and pairings.
 
 For builds with the updater, click the version in the sidebar to check for Mac releases, change automatic updates or choose GitHub only. Automatic mode falls back to the third-party GH-Proxy service if GitHub is unreachable. The older 1.1.2 release needs one manual replacement to enable this feature. Keep the existing app name and location. Device firmware still requires confirmation on the device.
 
